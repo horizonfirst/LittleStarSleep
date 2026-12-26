@@ -16,7 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
-import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -52,7 +52,7 @@ fun HistoryScreen(
     onQuickUpdateStatus: (SleepRecord, WakeUpStatus) -> Unit,
     onDeleteRecord: (SleepRecord) -> Unit,
     onExportCsv: () -> Unit,
-    onLoadSampleData: () -> Unit,
+    onImportCsv: () -> Unit,
     onClearAllData: () -> Unit
 ) {
     var showClearDialog by remember { mutableStateOf(false) }
@@ -95,13 +95,13 @@ fun HistoryScreen(
                             Text("导出 CSV", fontSize = 13.sp)
                         }
                         OutlinedButton(
-                            onClick = onLoadSampleData,
+                            onClick = onImportCsv,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(10.dp)
                         ) {
-                            Icon(Icons.Default.Science, contentDescription = null)
+                            Icon(Icons.Default.FileUpload, contentDescription = null)
                             Spacer(Modifier.width(4.dp))
-                            Text("演示数据", fontSize = 13.sp)
+                            Text("导入 CSV", fontSize = 13.sp)
                         }
                     }
                     if (records.isNotEmpty()) {
@@ -126,7 +126,7 @@ fun HistoryScreen(
                         .padding(top = 12.dp)
                 ) {
                     Text(
-                        text = "暂无历史记录，去「记录」页添加第一条数据，或点击上方「演示数据」快速体验。",
+                        text = "暂无历史记录，前往「每日记录」保存第一条数据，或点击上方「导入 CSV」恢复已有备份。",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary,
                         modifier = Modifier.padding(24.dp)

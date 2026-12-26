@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Hotel
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -79,6 +80,7 @@ fun RecordScreen(
     editorState: RecordEditorState,
     analysis: OptimalSleepAnalysis,
     pendingRecentRecord: SleepRecord?,
+    nextReminderLabel: String?,
     onSelectDate: (LocalDate) -> Unit,
     onUpdateBedtime: (Int) -> Unit,
     onUpdateSleepTime: (Int) -> Unit,
@@ -87,7 +89,7 @@ fun RecordScreen(
     onUpdateNote: (String) -> Unit,
     onSave: () -> Unit,
     onQuickUpdateMorningStatus: (SleepRecord, WakeUpStatus) -> Unit,
-    onLoadSampleData: () -> Unit
+    onOpenReminderSettings: () -> Unit
 ) {
     var activeDialog by remember { mutableStateOf(ActiveTimeDialog.NONE) }
     val today = remember { LocalDate.now() }
@@ -100,10 +102,11 @@ fun RecordScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 顶部推荐睡眠横幅
+        // 顶部推荐睡眠横幅与提醒快捷入口
         RecommendationBanner(
             analysis = analysis,
-            onLoadSampleData = onLoadSampleData
+            nextReminderLabel = nextReminderLabel,
+            onOpenReminderSettings = onOpenReminderSettings
         )
 
         // 若昨晚已记睡眠但今早尚未补填起床状态，展示一键补填快捷条
@@ -247,7 +250,6 @@ fun RecordScreen(
                     )
                 }
 
-                // 可选：记录早上起床时间
                 TimeActionRow(
                     icon = Icons.Default.WbSunny,
                     iconTint = Color(0xFFFFA000),
@@ -260,7 +262,6 @@ fun RecordScreen(
                     onQuickNow = { onUpdateWakeUpTime(TimeUtils.currentMorningOffsetMinutes()) }
                 )
 
-                // 四种起床状态选项
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     WakeUpStatusOption(
                         status = WakeUpStatus.REFRESHED,
@@ -325,7 +326,6 @@ fun RecordScreen(
         Spacer(Modifier.height(12.dp))
     }
 
-    // 时间选择弹窗
     when (activeDialog) {
         ActiveTimeDialog.BEDTIME -> {
             val (h, m) = TimeUtils.offsetMinutesToClock(editorState.bedtimeMinutes)
@@ -436,7 +436,8 @@ private fun PendingMorningPromptCard(
 @Composable
 private fun RecommendationBanner(
     analysis: OptimalSleepAnalysis,
-    onLoadSampleData: () -> Unit
+    nextReminderLabel: String?,
+    onOpenReminderSettings: () -> Unit
 ) {
     Box(
         modifier = Modifier
@@ -449,8 +450,8 @@ private fun RecommendationBanner(
             )
             .padding(18.dp)
     ) {
-        if (analysis.recommendedBedtimeMinutes != null && analysis.recommendedSleepTimeMinutes != null) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (analysis.recommendedBedtimeMinutes != null && analysis.recommendedSleepTimeMinutes != null) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -497,28 +498,61 @@ private fun RecommendationBanner(
                         )
                     }
                 }
-            }
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            } else {
                 Text(
                     text = "欢迎使用小星眠",
                     color = Color.White,
                     style = MaterialTheme.typography.titleMedium
                 )
+                val remaining = (3 - analysis.evaluatedRecords).coerceAtLeast(0)
                 Text(
-                    text = "连续记录 3 天上床/入睡时间与次日起床状态，即可自动推算宝宝最佳作息并绘制趋势曲线。",
+                    text = if (analysis.totalRecords == 0) {
+                        "记录今晚的上床与入睡时间，并在次日早上补充起床状态；满 3 天即可自动推算最佳作息。"
+                    } else {
+                        "已记录 ${analysis.totalRecords} 天（${analysis.evaluatedRecords} 天含起床状态），再补充 $remaining 天起床状态即可推算最佳作息。"
+                    },
                     color = Color(0xFFE8EAF6),
                     fontSize = 13.sp,
                     lineHeight = 19.sp
                 )
-                if (analysis.totalRecords == 0) {
-                    OutlinedButton(
-                        onClick = onLoadSampleData,
-                        border = BorderStroke(1.dp, Color(0xFFFFD56B)),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text("一键导入 21 天演示数据体验", color = Color(0xFFFFD56B), fontSize = 13.sp)
+            }
+
+            // 睡前提醒状态快捷条
+            Surface(
+                onClick = onOpenReminderSettings,
+                shape = RoundedCornerShape(12.dp),
+                color = Color.White.copy(alpha = 0.14f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.NotificationsActive,
+                            contentDescription = null,
+                            tint = Color(0xFFFFD56B),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (nextReminderLabel != null) {
+                                "睡前提醒已开启 · 下次 $nextReminderLabel"
+                            } else {
+                                "睡前定时提醒未开启 · 点击去设置"
+                            },
+                            color = Color.White,
+                            fontSize = 12.sp
+                        )
                     }
+                    Text(
+                        text = "设置 ›",
+                        color = Color(0xFFFFD56B),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }

@@ -17,7 +17,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             LittleStarSleepTheme {
                 val vm: SleepViewModel = viewModel(
-                    factory = SleepViewModel.Factory(app.repository)
+                    factory = SleepViewModel.Factory(app.applicationContext, app.repository)
                 )
                 SleepApp(viewModel = vm)
             }

@@ -1,5 +1,7 @@
 package com.littlestar.sleep.ui
 
+import android.Manifest
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -8,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EditCalendar
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -34,6 +37,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.littlestar.sleep.domain.TimeUtils
 import com.littlestar.sleep.ui.screens.HistoryScreen
 import com.littlestar.sleep.ui.screens.RecordScreen
+import com.littlestar.sleep.ui.screens.ReminderSettingsScreen
 import com.littlestar.sleep.ui.screens.TrendAnalysisScreen
 import java.time.LocalDate
 
@@ -50,11 +54,23 @@ fun SleepApp(viewModel: SleepViewModel) {
     val pendingRecentRecord by viewModel.pendingRecentRecord.collectAsStateWithLifecycle()
     val editorState by viewModel.editorState.collectAsStateWithLifecycle()
     val chartRange by viewModel.chartRange.collectAsStateWithLifecycle()
+    val reminderSettings by viewModel.reminderSettings.collectAsStateWithLifecycle()
+    val nextReminderLabel by viewModel.nextReminderLabel.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     var currentTab by remember { mutableIntStateOf(0) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.postMessage("已获取通知权限，睡前定时提醒可正常推送")
+        } else {
+            viewModel.postMessage("通知权限被拒绝，请在系统设置中为「小星眠」开启通知")
+        }
+    }
 
     val csvExportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv")
@@ -62,13 +78,29 @@ fun SleepApp(viewModel: SleepViewModel) {
         if (uri != null) {
             try {
                 context.contentResolver.openOutputStream(uri)?.use { stream ->
-                    // 写入 UTF-8 BOM 方便 Excel 直接打开不乱码
                     stream.write(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))
                     stream.write(viewModel.buildCsvContent().toByteArray(Charsets.UTF_8))
                 }
                 Toast.makeText(context, "CSV 备份导出成功", Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
                 Toast.makeText(context, "导出失败：${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val csvImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val text = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                    it.readText()
+                }
+                if (text != null) {
+                    viewModel.importCsvContent(text)
+                }
+            } catch (e: Exception) {
+                Toast.makeText(context, "读取 CSV 失败：${e.message}", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -83,8 +115,9 @@ fun SleepApp(viewModel: SleepViewModel) {
     val tabs = remember {
         listOf(
             NavTab("每日记录", Icons.Default.EditCalendar),
-            NavTab("曲线与分析", Icons.Default.ShowChart),
-            NavTab("历史档案", Icons.Default.History)
+            NavTab("曲线分析", Icons.Default.ShowChart),
+            NavTab("历史档案", Icons.Default.History),
+            NavTab("提醒小组件", Icons.Default.Notifications)
         )
     }
 
@@ -96,7 +129,8 @@ fun SleepApp(viewModel: SleepViewModel) {
                         text = when (currentTab) {
                             0 -> "小星眠 · 宝宝睡眠记录"
                             1 -> "睡眠曲线与最佳时间推算"
-                            else -> "历史睡眠档案"
+                            2 -> "历史睡眠档案"
+                            else -> "睡前提醒与桌面小组件"
                         },
                         fontWeight = FontWeight.Bold
                     )
@@ -126,6 +160,7 @@ fun SleepApp(viewModel: SleepViewModel) {
                     editorState = editorState,
                     analysis = analysis,
                     pendingRecentRecord = pendingRecentRecord,
+                    nextReminderLabel = if (reminderSettings.enabled) nextReminderLabel else null,
                     onSelectDate = viewModel::selectDate,
                     onUpdateBedtime = viewModel::updateBedtime,
                     onUpdateSleepTime = viewModel::updateSleepTime,
@@ -134,7 +169,7 @@ fun SleepApp(viewModel: SleepViewModel) {
                     onUpdateNote = viewModel::updateNote,
                     onSave = viewModel::saveCurrentRecord,
                     onQuickUpdateMorningStatus = viewModel::quickUpdateMorningStatus,
-                    onLoadSampleData = viewModel::loadSampleData
+                    onOpenReminderSettings = { currentTab = 3 }
                 )
                 1 -> TrendAnalysisScreen(
                     records = allRecords,
@@ -154,8 +189,36 @@ fun SleepApp(viewModel: SleepViewModel) {
                         val fileName = "宝宝睡眠记录_${TimeUtils.formatDate(LocalDate.now())}.csv"
                         csvExportLauncher.launch(fileName)
                     },
-                    onLoadSampleData = viewModel::loadSampleData,
+                    onImportCsv = {
+                        csvImportLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*"))
+                    },
                     onClearAllData = viewModel::clearAllData
+                )
+                3 -> ReminderSettingsScreen(
+                    settings = reminderSettings,
+                    analysis = analysis,
+                    nextReminderLabel = nextReminderLabel,
+                    onToggleEnabled = { enabled ->
+                        viewModel.updateReminderSettings { it.copy(enabled = enabled) }
+                    },
+                    onToggleFollowRecommended = { follow ->
+                        viewModel.updateReminderSettings { it.copy(followRecommended = follow) }
+                    },
+                    onSelectLeadMinutes = { mins ->
+                        viewModel.updateReminderSettings { it.copy(leadMinutes = mins) }
+                    },
+                    onUpdateCustomTime = { h, m ->
+                        viewModel.updateReminderSettings { it.copy(customHour = h, customMinute = m) }
+                    },
+                    onRequestNotificationPermission = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            viewModel.postMessage("当前系统版本无需单独弹窗授权，请确认系统通知开关已打开")
+                        }
+                    },
+                    onSendTestNotification = viewModel::sendTestNotification,
+                    onMessage = viewModel::postMessage
                 )
             }
         }

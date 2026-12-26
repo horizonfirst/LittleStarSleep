@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">小星眠</string>
+    <string name="widget_name">小星眠 · 睡眠快捷打卡</string>
+    <string name="widget_description">桌面查看推算最佳上床时间与今晚状态，支持一键记录「现在上床」与「刚睡着」</string>
 </resources>

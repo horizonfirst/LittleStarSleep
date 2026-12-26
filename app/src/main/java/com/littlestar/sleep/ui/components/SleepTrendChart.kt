@@ -58,16 +58,6 @@ import com.littlestar.sleep.ui.theme.TextSecondary
 import java.time.LocalDate
 import kotlin.math.abs
 
-/**
- * 一周 / 一月 上床与入睡时间双曲线图
- *
- * 特性：
- * - Y 轴自动适配夜间时间范围（支持跨零点），以 30 分钟或 60 分钟为刻度
- * - 蓝紫折线：上床时间；暖橙折线：实际入睡时间；中间半透明阴影带直观反映「入睡等待耗时」
- * - 绿色虚线：推算的最佳上床时间参考线
- * - 底部圆点颜色反映次日起床状态（绿=自然醒、橙=轻度赖床、红=明显赖床）
- * - 支持点击任意日期节点查看当天详细数据
- */
 @Composable
 fun SleepTrendChart(
     records: List<SleepRecord>,
@@ -102,7 +92,6 @@ fun SleepTrendChart(
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
-        // 图例
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -136,7 +125,6 @@ fun SleepTrendChart(
             return
         }
 
-        // 计算 Y 轴动态范围（以 30 分钟为步长向下/向上取整，留出舒适边距）
         val allTimes = buildList {
             validRecords.forEach {
                 add(it.bedtimeMinutes)
@@ -219,12 +207,10 @@ fun SleepTrendChart(
 
             fun xForIndex(index: Int): Float = leftPaddingPx + index * stepX
             fun yForMinutes(minutes: Int): Float {
-                // 上方表示更晚的时间，下方表示更早的时间（曲线往下走=早睡，往上翘=晚睡）
                 val ratio = (minutes - minYMinutes) / ySpan
                 return topPaddingPx + plotHeight * (1f - ratio)
             }
 
-            // 1. 绘制水平网格线与 Y 轴时间刻度
             val stepMinutes = if (maxYMinutes - minYMinutes > 240) 60 else 30
             var tick = minYMinutes
             while (tick <= maxYMinutes) {
@@ -244,7 +230,6 @@ fun SleepTrendChart(
                 tick += stepMinutes
             }
 
-            // 2. 绘制推算的最佳上床时间参考虚线
             if (recommendedBedtimeMinutes != null &&
                 recommendedBedtimeMinutes in minYMinutes..maxYMinutes
             ) {
@@ -264,7 +249,6 @@ fun SleepTrendChart(
                 )
             }
 
-            // 3. 构建连续点集与入睡耗时阴影带
             val validPoints = chartSlots.mapIndexedNotNull { idx, (_, rec) ->
                 if (rec != null) {
                     Triple(
@@ -321,7 +305,6 @@ fun SleepTrendChart(
                 )
             }
 
-            // 4. 选中列的竖直高亮引导线
             selectedIndex?.let { selIdx ->
                 if (selIdx in chartSlots.indices) {
                     val selX = xForIndex(selIdx)
@@ -335,7 +318,6 @@ fun SleepTrendChart(
                 }
             }
 
-            // 5. 绘制节点圆点 & 底部起床状态指示点
             val dotRadius = if (range == ChartRange.WEEK) 4.dp.toPx() else 2.8.dp.toPx()
             val statusDotY = topPaddingPx + plotHeight + 10.dp.toPx()
 
@@ -372,7 +354,6 @@ fun SleepTrendChart(
                 }
             }
 
-            // 6. 绘制 X 轴日期标签
             val xLabelY = size.height - 6.dp.toPx()
             val labelInterval = if (range == ChartRange.WEEK) 1 else 5
             chartSlots.forEachIndexed { idx, (date, _) ->
@@ -388,7 +369,6 @@ fun SleepTrendChart(
             }
         }
 
-        // 起床状态圆点图例说明
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -404,7 +384,6 @@ fun SleepTrendChart(
             StatusMiniDot(StatusHeavy, "明显赖床")
         }
 
-        // 选中日期的详情卡片
         val selectedSlot = selectedIndex?.let { chartSlots.getOrNull(it) }
         val selectedRecord = selectedSlot?.second
         if (selectedSlot != null && selectedRecord != null) {

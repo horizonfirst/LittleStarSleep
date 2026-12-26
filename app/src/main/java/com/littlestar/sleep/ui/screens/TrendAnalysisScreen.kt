@@ -51,7 +51,6 @@ fun TrendAnalysisScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. 曲线图卡片（一周 / 一月）
         Card(
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -101,7 +100,6 @@ fun TrendAnalysisScreen(
             }
         }
 
-        // 2. 智能推算最佳时间卡片
         Card(
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -193,7 +191,6 @@ fun TrendAnalysisScreen(
             }
         }
 
-        // 3. 规律解读与行动建议卡片
         Card(
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),

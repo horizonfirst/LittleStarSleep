@@ -30,6 +30,16 @@ object TimeUtils {
     }
 
     /**
+     * 夜间打卡归属日期：凌晨 00:00~04:59 记入前一天晚上的睡眠记录
+     */
+    fun currentSleepTargetDate(
+        nowDate: LocalDate = LocalDate.now(),
+        nowTime: LocalTime = LocalTime.now()
+    ): LocalDate {
+        return if (nowTime.hour < 5) nowDate.minusDays(1) else nowDate
+    }
+
+    /**
      * 将夜间时间（如 19:00 ~ 次日 05:59）转换为距离当天中午 12:00 的分钟数
      */
     fun nightClockToOffsetMinutes(hour: Int, minute: Int): Int {
@@ -45,6 +55,24 @@ object TimeUtils {
      */
     fun morningClockToOffsetMinutes(hour: Int, minute: Int): Int {
         return (hour + 12) * 60 + minute
+    }
+
+    fun parseClockToNightOffset(hhmm: String): Int? {
+        val parts = hhmm.trim().split(":")
+        if (parts.size != 2) return null
+        val h = parts[0].toIntOrNull() ?: return null
+        val m = parts[1].toIntOrNull() ?: return null
+        if (h !in 0..23 || m !in 0..59) return null
+        return nightClockToOffsetMinutes(h, m)
+    }
+
+    fun parseClockToMorningOffset(hhmm: String): Int? {
+        val parts = hhmm.trim().split(":")
+        if (parts.size != 2) return null
+        val h = parts[0].toIntOrNull() ?: return null
+        val m = parts[1].toIntOrNull() ?: return null
+        if (h !in 0..23 || m !in 0..59) return null
+        return morningClockToOffsetMinutes(h, m)
     }
 
     /**
@@ -63,25 +91,20 @@ object TimeUtils {
         return String.format(Locale.getDefault(), "%02d:%02d", h, m)
     }
 
-    /**
-     * 获取当前时间的夜间偏移量
-     */
+    fun formatClock(hour: Int, minute: Int): String {
+        return String.format(Locale.getDefault(), "%02d:%02d", hour, minute)
+    }
+
     fun currentNightOffsetMinutes(): Int {
         val now = LocalTime.now()
         return nightClockToOffsetMinutes(now.hour, now.minute)
     }
 
-    /**
-     * 获取当前时间的早晨偏移量
-     */
     fun currentMorningOffsetMinutes(): Int {
         val now = LocalTime.now()
         return morningClockToOffsetMinutes(now.hour, now.minute)
     }
 
-    /**
-     * 格式化时长（分钟 -> 如 "25分钟" 或 "9小时45分"）
-     */
     fun formatDuration(minutes: Int): String {
         val safe = minutes.coerceAtLeast(0)
         val hours = safe / 60
@@ -93,9 +116,6 @@ object TimeUtils {
         }
     }
 
-    /**
-     * 将分钟数四舍五入到最近的 5 分钟，使推荐时间更便于家长执行
-     */
     fun roundToNearest5Minutes(offsetMinutes: Int): Int {
         return ((offsetMinutes + 2) / 5) * 5
     }

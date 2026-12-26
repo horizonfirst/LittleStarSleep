@@ -13,6 +13,9 @@ interface SleepDao {
     @Query("SELECT * FROM sleep_records ORDER BY date DESC")
     fun observeAllRecords(): Flow<List<SleepRecord>>
 
+    @Query("SELECT * FROM sleep_records ORDER BY date DESC")
+    suspend fun getAllRecordsOnce(): List<SleepRecord>
+
     @Query("SELECT * FROM sleep_records WHERE date = :date LIMIT 1")
     suspend fun getRecordByDate(date: String): SleepRecord?
 

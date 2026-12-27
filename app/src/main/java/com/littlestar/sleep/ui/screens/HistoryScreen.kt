@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -248,17 +249,17 @@ private fun HistoryRecordCard(
                     onClick = { onQuickUpdateStatus(WakeUpStatus.REFRESHED) },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(10.dp)
-                ) { Text("精神好", fontSize = 12.sp) }
+                , contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)) { Text("精神好", fontSize = 12.sp, maxLines = 1) }
                 OutlinedButton(
                     onClick = { onQuickUpdateStatus(WakeUpStatus.MILD_RELUCTANCE) },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(10.dp)
-                ) { Text("轻度赖床", fontSize = 12.sp) }
+                , contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)) { Text("轻度赖床", fontSize = 12.sp, maxLines = 1) }
                 OutlinedButton(
                     onClick = { onQuickUpdateStatus(WakeUpStatus.HEAVY_RELUCTANCE) },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(10.dp)
-                ) { Text("明显赖床", fontSize = 12.sp) }
+                , contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)) { Text("明显赖床", fontSize = 12.sp, maxLines = 1) }
             }
         }
     }

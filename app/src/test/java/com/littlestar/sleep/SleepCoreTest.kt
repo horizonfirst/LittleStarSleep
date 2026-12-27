@@ -11,6 +11,8 @@ import com.littlestar.sleep.domain.SleepAnalyzer
 import com.littlestar.sleep.domain.SleepBenchmark
 import com.littlestar.sleep.domain.SleepSufficiency
 import com.littlestar.sleep.domain.TimeUtils
+import com.littlestar.sleep.ui.components.BirthDateHelper
+import com.littlestar.sleep.ui.components.BirthDateValidation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -99,5 +101,30 @@ class SleepCoreTest {
         assertNotNull(result.weekdayWeekend.socialJetlagMinutes)
         assertTrue(result.weekdayWeekend.socialJetlagMinutes!! >= 40)
         assertTrue(result.topNegativeTags.any { it.first == "看屏幕/动画" })
+    }
+
+    @Test
+    fun birthDateLockedDashHelperValidatesAndMapsOffsetsSafely() {
+        val today = LocalDate.of(2026, 12, 27)
+        assertEquals("20230601", BirthDateHelper.extractDigits("2023-06-01"))
+        val valid = BirthDateHelper.validate("20230601", today)
+        assertTrue(valid is BirthDateValidation.Valid)
+        assertEquals("2023-06-01", (valid as BirthDateValidation.Valid).formattedDate)
+
+        assertTrue(BirthDateHelper.validate("202306", today) is BirthDateValidation.Incomplete)
+        assertTrue(BirthDateHelper.validate("20230230", today) is BirthDateValidation.Invalid)
+        assertTrue(BirthDateHelper.validate("20270101", today) is BirthDateValidation.Invalid)
+
+        // Verify OffsetMapping stays strictly within bounds for every original length 0..8
+        for (len in 0..8) {
+            for (origOffset in 0..len) {
+                val t = BirthDateHelper.mapOriginalToTransformed(origOffset)
+                assertTrue(t in 0..10)
+            }
+            for (transOffset in 0..10) {
+                val o = BirthDateHelper.mapTransformedToOriginal(transOffset, len)
+                assertTrue(o in 0..len)
+            }
+        }
     }
 }

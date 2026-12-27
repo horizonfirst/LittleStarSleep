@@ -7,25 +7,30 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
@@ -34,7 +39,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,12 +57,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -74,9 +85,14 @@ import com.littlestar.sleep.domain.TimeUtils
 import com.littlestar.sleep.reminder.NotificationHelper
 import com.littlestar.sleep.reminder.ReminderScheduler
 import com.littlestar.sleep.ui.components.BabyAvatarBadge
+import com.littlestar.sleep.ui.components.BirthDateHelper
+import com.littlestar.sleep.ui.components.BirthDateValidation
 import com.littlestar.sleep.ui.components.GlassCard
+import com.littlestar.sleep.ui.components.GlassSelectTile
+import com.littlestar.sleep.ui.components.LockedDashDateVisualTransformation
 import com.littlestar.sleep.ui.components.WheelTimePickerDialog
 import com.littlestar.sleep.ui.theme.LocalGlassColors
+import com.littlestar.sleep.ui.theme.StatusHeavy
 import com.littlestar.sleep.ui.theme.StatusMild
 import com.littlestar.sleep.ui.theme.StatusRefreshed
 import com.littlestar.sleep.widget.MiniSleepWidgetProvider
@@ -86,7 +102,6 @@ private enum class ProfileWheelDialog {
     NONE, BED_REMINDER, MORNING_REMINDER
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProfileScreen(
     babies: List<BabyProfile>,
@@ -135,12 +150,10 @@ fun ProfileScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // 宝宝编辑/新增弹窗状态
     var editingBaby by remember { mutableStateOf<BabyProfile?>(null) }
     var showAddBabyDialog by remember { mutableStateOf(false) }
     var babyToDelete by remember { mutableStateOf<BabyProfile?>(null) }
 
-    // AI 配置表单本地态
     var baseUrlInput by remember(aiConfig.baseUrl) { mutableStateOf(aiConfig.baseUrl) }
     var apiKeyInput by remember(aiConfig.apiKey) { mutableStateOf(aiConfig.apiKey) }
     var modelInput by remember(aiConfig.modelName) { mutableStateOf(aiConfig.modelName) }
@@ -165,29 +178,47 @@ fun ProfileScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text("宝宝档案管理（多宝家庭）", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
-                    Text("点击头像一键切换宝宝，数据与提醒完全独立", fontSize = 12.sp, color = glass.textSecondary)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "宝宝档案管理",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = glass.textPrimary
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "多宝家庭一键切换，记录与提醒独立隔离",
+                        fontSize = 12.sp,
+                        color = glass.textSecondary
+                    )
                 }
+                Spacer(Modifier.width(8.dp))
                 FilledTonalButton(
                     onClick = { showAddBabyDialog = true },
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Text("添加宝宝", fontSize = 12.sp)
+                    Spacer(Modifier.width(4.dp))
+                    Text("添加宝宝", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
 
             Spacer(Modifier.height(12.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 babies.forEach { baby ->
                     val isSelected = baby.id == activeBaby?.id
                     Surface(
                         onClick = { if (!isSelected) onSwitchBaby(baby.id) },
                         shape = RoundedCornerShape(16.dp),
-                        color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else glass.chipSurface.copy(alpha = 0.55f),
-                        border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = if (glass.isDark) 0.25f else 0.13f)
+                        } else {
+                            glass.chipSurface.copy(alpha = 0.55f)
+                        },
+                        border = BorderStroke(
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else glass.glassBorder
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -195,38 +226,74 @@ fun ProfileScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                BabyAvatarBadge(avatar = baby.avatar, size = 44.dp, selected = isSelected)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                BabyAvatarBadge(avatar = baby.avatar, size = 46.dp, selected = isSelected)
                                 Spacer(Modifier.width(12.dp))
                                 Column {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(baby.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = glass.textPrimary)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = baby.name,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp,
+                                            color = glass.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                         if (isSelected) {
-                                            Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.primary) {
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = MaterialTheme.colorScheme.primary
+                                            ) {
                                                 Text(
-                                                    "当前",
+                                                    text = "当前使用",
                                                     fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
                                                     color = MaterialTheme.colorScheme.onPrimary,
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
                                             }
                                         }
                                     }
+                                    Spacer(Modifier.height(2.dp))
                                     Text(
                                         text = "${baby.gender} · ${baby.formatAgeLabel()}" +
                                             if (baby.birthDate.isNotBlank()) "（${baby.birthDate}）" else "",
                                         fontSize = 12.sp,
-                                        color = glass.textSecondary
+                                        color = glass.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
-                            Row {
-                                IconButton(onClick = { editingBaby = baby }) {
-                                    Icon(Icons.Default.Edit, contentDescription = "编辑宝宝", tint = glass.textSecondary)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { editingBaby = baby },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Edit,
+                                        contentDescription = "编辑宝宝",
+                                        tint = glass.textSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                                 if (babies.size > 1) {
-                                    IconButton(onClick = { babyToDelete = baby }) {
-                                        Icon(Icons.Default.Delete, contentDescription = "删除宝宝", tint = glass.textSecondary)
+                                    IconButton(
+                                        onClick = { babyToDelete = baby },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = "删除宝宝",
+                                            tint = glass.textSecondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
                                 }
                             }
@@ -236,63 +303,77 @@ fun ProfileScreen(
             }
         }
 
-        // ==================== 2. 主题外观切换（白天 / 夜晚 / 跟随系统） ====================
+        // ==================== 2. 外观与护眼主题（等宽 3 栏，零滑动） ====================
         GlassCard {
             Text("外观与护眼主题", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
-            Text("卡通毛玻璃界面支持手动切换日夜模式或跟随系统自动切换", fontSize = 12.sp, color = glass.textSecondary)
-            Spacer(Modifier.height(10.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spacer(Modifier.height(2.dp))
+            Text("一键切换卡通白天、护眼星空夜晚或跟随系统", fontSize = 12.sp, color = glass.textSecondary)
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 ThemeMode.entries.forEach { mode ->
-                    FilterChip(
+                    GlassSelectTile(
+                        title = mode.label,
                         selected = themeMode == mode,
                         onClick = { onChangeThemeMode(mode) },
-                        label = { Text(mode.label, fontSize = 12.sp) },
                         modifier = Modifier.weight(1f)
                     )
                 }
             }
         }
 
-        // ==================== 3. AI 模型配置（预置 4 套模板，填好地址和 Key 直接测试） ====================
+        // ==================== 3. AI 模型配置（2×2 等宽网格直接展示全部 4 套模板，无左右滑动） ====================
         GlassCard {
             Text("AI 睡眠分析模型配置", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
-            Text("兼容标准 OpenAI 协议，Key 仅保存在手机本地，不上传第三方服务器", fontSize = 12.sp, color = glass.textSecondary)
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(2.dp))
+            Text("兼容标准 OpenAI 协议，Key 仅保存在手机本地", fontSize = 12.sp, color = glass.textSecondary)
+            Spacer(Modifier.height(12.dp))
 
-            // 预置模板快捷选择
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                AiProviderPreset.entries.forEach { preset ->
-                    FilterChip(
-                        selected = aiConfig.presetId == preset.id,
-                        onClick = {
-                            onApplyAiPreset(preset)
-                            baseUrlInput = preset.defaultBaseUrl
-                            modelInput = preset.defaultModel
-                        },
-                        label = { Text(preset.label, fontSize = 12.sp) }
+            val presetRows = remember {
+                listOf(
+                    listOf(
+                        AiProviderPreset.OPENAI to "官方标准接口",
+                        AiProviderPreset.DEEPSEEK to "国内直连推荐"
+                    ),
+                    listOf(
+                        AiProviderPreset.GEMINI to "Google 兼容端点",
+                        AiProviderPreset.CUSTOM to "New API / 中转"
                     )
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                presetRows.forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowItems.forEach { (preset, shortSub) ->
+                            GlassSelectTile(
+                                title = preset.label,
+                                subtitle = shortSub,
+                                selected = aiConfig.presetId == preset.id,
+                                onClick = {
+                                    onApplyAiPreset(preset)
+                                    baseUrlInput = preset.defaultBaseUrl
+                                    modelInput = preset.defaultModel
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
                 }
             }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = AiProviderPreset.fromId(aiConfig.presetId).hint,
-                fontSize = 11.sp,
-                color = glass.textSecondary
-            )
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             OutlinedTextField(
                 value = baseUrlInput,
                 onValueChange = { baseUrlInput = it },
                 label = { Text("接口地址 (Base URL)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(14.dp)
             )
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
@@ -307,7 +388,7 @@ fun ProfileScreen(
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(14.dp)
             )
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
@@ -316,21 +397,24 @@ fun ProfileScreen(
                 label = { Text("模型名称 (Model)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(14.dp)
             )
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 value = promptInput,
                 onValueChange = { promptInput = it },
                 label = { Text("自定义分析偏好（可选）") },
-                placeholder = { Text("如：重点分析如何戒夜奶、语气更精简等") },
+                placeholder = { Text("如：重点分析戒夜奶、语言简洁实用") },
                 maxLines = 2,
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(14.dp)
             )
 
-            Spacer(Modifier.height(10.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedButton(
                     onClick = {
                         onSaveAiConfig(
@@ -343,8 +427,11 @@ fun ProfileScreen(
                         )
                     },
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp)
-                ) { Text("保存配置", fontSize = 13.sp) }
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp)
+                ) {
+                    Text("保存配置", fontSize = 13.sp, maxLines = 1)
+                }
 
                 Button(
                     onClick = {
@@ -359,7 +446,8 @@ fun ProfileScreen(
                     },
                     enabled = !aiLoading,
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp)
                 ) {
                     if (aiLoading) {
                         CircularProgressIndicator(
@@ -369,13 +457,17 @@ fun ProfileScreen(
                         )
                         Spacer(Modifier.width(6.dp))
                     }
-                    Text("测试连通性", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text("测试连通性", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
 
             if (!aiTestStatus.isNullOrBlank()) {
-                Spacer(Modifier.height(8.dp))
-                Surface(shape = RoundedCornerShape(12.dp), color = glass.chipSurface, modifier = Modifier.fillMaxWidth()) {
+                Spacer(Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = glass.chipSurface,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Text(
                         text = aiTestStatus,
                         fontSize = 12.sp,
@@ -386,21 +478,30 @@ fun ProfileScreen(
             }
         }
 
-        // ==================== 4. 系统级定时提醒（晚间睡前 + 早晨通知栏一键打卡 [E]） ====================
+        // ==================== 4. 系统级定时提醒（2×2 提前量网格，零左右滑动） ====================
         GlassCard {
             Text("系统级定时提醒通知", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+
             if (!hasNotifPerm) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
                 Surface(shape = RoundedCornerShape(12.dp), color = glass.mildBg, modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.padding(10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("尚未允许通知权限，无法弹出提醒", fontSize = 12.sp, color = StatusMild, modifier = Modifier.weight(1f))
-                        OutlinedButton(onClick = onRequestNotificationPermission, shape = RoundedCornerShape(10.dp)) {
-                            Text("去开启", fontSize = 12.sp)
-                        }
+                        Text(
+                            text = "尚未允许通知权限，无法弹出提醒",
+                            fontSize = 12.sp,
+                            color = StatusMild,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        OutlinedButton(
+                            onClick = onRequestNotificationPermission,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                        ) { Text("去开启", fontSize = 12.sp, maxLines = 1) }
                     }
                 }
             }
@@ -415,7 +516,13 @@ fun ProfileScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("建议开启「闹钟与提醒」确保准点推送", fontSize = 12.sp, color = glass.textSecondary, modifier = Modifier.weight(1f))
+                        Text(
+                            text = "建议开启「闹钟与提醒」确保准点推送",
+                            fontSize = 12.sp,
+                            color = glass.textSecondary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
                         OutlinedButton(
                             onClick = {
                                 val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
@@ -425,14 +532,14 @@ fun ProfileScreen(
                                     onMessage("请在系统设置 → 应用管理 → 小星眠中允许闹钟权限")
                                 }
                             },
-                            shape = RoundedCornerShape(10.dp)
-                        ) { Text("去设置", fontSize = 12.sp) }
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                        ) { Text("去设置", fontSize = 12.sp, maxLines = 1) }
                     }
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
-            // 晚间睡前提醒
+            Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -441,7 +548,7 @@ fun ProfileScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("晚间睡前定时提醒", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = glass.textPrimary)
                     Text(
-                        text = if (bedtimeReminder.enabled) "下次：${nextBedtimeLabel ?: "已开启"}" else "到点提醒准备洗漱、讲绘本上床",
+                        text = if (bedtimeReminder.enabled) "下次：${nextBedtimeLabel ?: "已开启"}" else "到点提醒洗漱、讲绘本准备上床",
                         fontSize = 12.sp,
                         color = if (bedtimeReminder.enabled) StatusRefreshed else glass.textSecondary
                     )
@@ -467,43 +574,62 @@ fun ProfileScreen(
                 )
             }
 
+            // 2×2 等宽提前量网格（彻底取消横向滑动）
             if (bedtimeReminder.followRecommended) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf(0 to "准点", 10 to "提前10分", 15 to "提前15分", 30 to "提前30分").forEach { (mins, lbl) ->
-                        FilterChip(
-                            selected = bedtimeReminder.leadMinutes == mins,
-                            onClick = { onUpdateBedtimeReminder { it.copy(leadMinutes = mins) } },
-                            label = { Text(lbl, fontSize = 11.sp) }
-                        )
+                Spacer(Modifier.height(6.dp))
+                val leadRows = remember {
+                    listOf(
+                        listOf(0 to "准点提醒", 10 to "提前 10 分钟"),
+                        listOf(15 to "提前 15 分钟", 30 to "提前 30 分钟")
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    leadRows.forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowItems.forEach { (mins, lbl) ->
+                                GlassSelectTile(
+                                    title = lbl,
+                                    selected = bedtimeReminder.leadMinutes == mins,
+                                    onClick = { onUpdateBedtimeReminder { it.copy(leadMinutes = mins) } },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
                     }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+
+            Surface(
+                onClick = { activeWheel = ProfileWheelDialog.BED_REMINDER },
+                shape = RoundedCornerShape(12.dp),
+                color = glass.chipSurface.copy(alpha = 0.65f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (bedtimeReminder.followRecommended) "兜底提醒时间（点此拨码）" else "固定提醒时间（点此拨码）",
+                        fontSize = 13.sp,
+                        color = glass.textSecondary
+                    )
+                    Text(
+                        text = TimeUtils.formatClock(bedtimeReminder.customHour, bedtimeReminder.customMinute),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { activeWheel = ProfileWheelDialog.BED_REMINDER }
-                    .padding(vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(if (bedtimeReminder.followRecommended) "兜底提醒时间（拨码修改）" else "固定提醒时间（拨码修改）", fontSize = 13.sp, color = glass.textSecondary)
-                Text(
-                    text = TimeUtils.formatClock(bedtimeReminder.customHour, bedtimeReminder.customMinute),
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
+            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = glass.glassBorder)
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = glass.glassBorder)
-
-            // [E] 早晨通知栏一键打卡提醒
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -512,7 +638,7 @@ fun ProfileScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("早晨通知栏一键补填起床状态", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = glass.textPrimary)
                     Text(
-                        text = if (morningReminder.enabled) "下次：${nextMorningLabel ?: "已开启"}" else "通知栏自带「精神好/轻度/明显赖床」三按钮",
+                        text = if (morningReminder.enabled) "下次：${nextMorningLabel ?: "已开启"}" else "下拉通知栏点一下即完成打卡",
                         fontSize = 12.sp,
                         color = if (morningReminder.enabled) StatusRefreshed else glass.textSecondary
                     )
@@ -526,55 +652,62 @@ fun ProfileScreen(
                 )
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { activeWheel = ProfileWheelDialog.MORNING_REMINDER }
-                    .padding(vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Spacer(Modifier.height(6.dp))
+            Surface(
+                onClick = { activeWheel = ProfileWheelDialog.MORNING_REMINDER },
+                shape = RoundedCornerShape(12.dp),
+                color = glass.chipSurface.copy(alpha = 0.65f),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Text("早晨提醒时间（拨码修改）", fontSize = 13.sp, color = glass.textSecondary)
-                Text(
-                    text = TimeUtils.formatClock(morningReminder.hour, morningReminder.minute),
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("早晨提醒时间（点此拨码）", fontSize = 13.sp, color = glass.textSecondary)
+                    Text(
+                        text = TimeUtils.formatClock(morningReminder.hour, morningReminder.minute),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
 
-            Spacer(Modifier.height(6.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spacer(Modifier.height(10.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FilledTonalButton(
                     onClick = {
                         if (!hasNotifPerm) onRequestNotificationPermission() else onTestBedtimeNotif()
                     },
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp)
-                ) { Text("测睡前通知", fontSize = 12.sp) }
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp)
+                ) { Text("测试睡前通知", fontSize = 12.sp, maxLines = 1) }
 
                 FilledTonalButton(
                     onClick = {
                         if (!hasNotifPerm) onRequestNotificationPermission() else onTestMorningNotif()
                     },
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp)
-                ) { Text("测早晨打卡通知", fontSize = 12.sp) }
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp)
+                ) { Text("测试早晨通知", fontSize = 12.sp, maxLines = 1) }
             }
         }
 
-        // ==================== 5. 桌面小组件中心（华为鸿蒙专项兼容修复） ====================
+        // ==================== 5. 桌面小组件中心（华为鸿蒙兼容） ====================
         GlassCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Widgets, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(8.dp))
                 Column {
-                    Text("桌面快捷打卡小组件（已修复鸿蒙兼容）", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
-                    Text("改用前景透明中转 Activity 响应点击，不再被鸿蒙拦截", fontSize = 12.sp, color = glass.textSecondary)
+                    Text("桌面快捷打卡小组件（鸿蒙兼容）", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                    Text("采用透明中转唤醒写入，桌面一键记录不掉线", fontSize = 12.sp, color = glass.textSecondary)
                 }
             }
-            Spacer(Modifier.height(10.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spacer(Modifier.height(12.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
                     onClick = {
                         val mgr = AppWidgetManager.getInstance(context)
@@ -586,8 +719,9 @@ fun ProfileScreen(
                         }
                     },
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp)
-                ) { Text("添加 4×2 看板", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp)
+                ) { Text("添加 4×2 看板", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
 
                 FilledTonalButton(
                     onClick = {
@@ -600,17 +734,18 @@ fun ProfileScreen(
                         }
                     },
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp)
-                ) { Text("添加 2×2 迷你卡", fontSize = 12.sp) }
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp)
+                ) { Text("添加 2×2 迷你卡", fontSize = 12.sp, maxLines = 1) }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
             Surface(shape = RoundedCornerShape(12.dp), color = glass.chipSurface, modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "华为鸿蒙（HarmonyOS）手动添加路径：\n" +
-                        "1. 在桌面双指捏合 → 点击底部「服务卡片」\n" +
-                        "2. 一直滑到页面最底部，点击蓝色小字「窗口小工具」\n" +
-                        "3. 找到「小星眠」，即可选择 4×2 完整版或 2×2 迷你版拖到桌面\n" +
-                        "4. 建议在手机「设置 → 应用启动管理 → 小星眠」设为手动管理并允许后台活动，桌面打卡更丝滑。",
+                    text = "华为鸿蒙（HarmonyOS）添加路径：\n" +
+                        "1. 桌面双指捏合 → 点底部「服务卡片」\n" +
+                        "2. 滑到最底部点「窗口小工具」\n" +
+                        "3. 找到「小星眠」，选择 4×2 或 2×2 拖到桌面\n" +
+                        "4. 建议在系统「应用启动管理」设为手动管理并允许后台活动。",
                     fontSize = 12.sp,
                     lineHeight = 18.sp,
                     color = glass.textPrimary,
@@ -619,7 +754,7 @@ fun ProfileScreen(
             }
         }
 
-        // ==================== 6. 自定义睡前仪式清单 & 关于软件/法律声明 ====================
+        // ==================== 6. 自定义睡前仪式 & 关于软件/法律声明 ====================
         GlassCard {
             Row(
                 modifier = Modifier
@@ -631,12 +766,14 @@ fun ProfileScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("自定义睡前仪式打卡项", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = glass.textPrimary)
+                    Spacer(Modifier.height(2.dp))
                     Text(ritualSteps.joinToString(" → "), fontSize = 12.sp, color = glass.textSecondary)
                 }
+                Spacer(Modifier.width(8.dp))
                 Text("编辑 ›", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
             }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = glass.glassBorder)
+            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = glass.glassBorder)
 
             Row(
                 modifier = Modifier
@@ -646,12 +783,12 @@ fun ProfileScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Default.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(10.dp))
                     Column {
                         Text("关于「小星眠」与法律声明", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = glass.textPrimary)
-                        Text("当前版本 v2.0.0 · 隐私承诺与育儿健康免责声明", fontSize = 12.sp, color = glass.textSecondary)
+                        Text("当前版本 v2.1.0 · 隐私承诺与健康免责声明", fontSize = 12.sp, color = glass.textSecondary)
                     }
                 }
                 Text("查看 ›", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
@@ -690,7 +827,7 @@ fun ProfileScreen(
         ProfileWheelDialog.NONE -> Unit
     }
 
-    // ==================== 新增 / 编辑宝宝弹窗 ====================
+    // ==================== 重设计后的精装毛玻璃「添加 / 编辑宝宝」弹窗 ====================
     if (showAddBabyDialog || editingBaby != null) {
         BabyEditorDialog(
             initial = editingBaby,
@@ -711,7 +848,6 @@ fun ProfileScreen(
         )
     }
 
-    // 删除宝宝确认框
     babyToDelete?.let { target ->
         AlertDialog(
             onDismissRequest = { babyToDelete = null },
@@ -729,7 +865,6 @@ fun ProfileScreen(
         )
     }
 
-    // 自定义睡前仪式弹窗
     if (showRitualDialog) {
         var rawText by remember(ritualSteps) { mutableStateOf(ritualSteps.joinToString("\n")) }
         AlertDialog(
@@ -760,18 +895,17 @@ fun ProfileScreen(
         )
     }
 
-    // ==================== 关于软件与法律声明弹窗 ====================
     if (showAboutDialog) {
         AlertDialog(
             onDismissRequest = { showAboutDialog = false },
-            title = { Text("关于「小星眠」v2.0.0") },
+            title = { Text("关于「小星眠」v2.1.0") },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "软件名称：小星眠 (LittleStarSleep)\n版本号：v2.0.0 (Build 4)\n定位：多宝宝家庭离线睡眠追踪、白天小睡联合分析与智能作息助手",
+                        text = "软件名称：小星眠 (LittleStarSleep)\n版本号：v2.1.0 (Build 5)\n定位：多宝宝家庭离线睡眠追踪、白天小睡联合分析与智能作息助手",
                         fontSize = 13.sp,
                         lineHeight = 19.sp
                     )
@@ -805,77 +939,302 @@ fun ProfileScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * 精装版毛玻璃「添加 / 编辑宝宝」全宽弹窗：
+ * - 顶部居中实时头像与昵称/年龄预览卡片
+ * - 3×2 严格对齐卡通头像网格（零左右滑动）
+ * - 等宽 3 栏性别分段选择
+ * - 系统锁定「-」纯数字出生日期输入框（直接输入 8 位数字自动呈现 YYYY-MM-DD）
+ */
 @Composable
 private fun BabyEditorDialog(
     initial: BabyProfile?,
     onDismiss: () -> Unit,
     onConfirm: (String, String, String, BabyAvatar) -> Unit
 ) {
+    val glass = LocalGlassColors.current
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var gender by remember { mutableStateOf(initial?.gender ?: "男宝") }
-    var birthDate by remember { mutableStateOf(initial?.birthDate ?: "") }
+    var birthDigits by remember { mutableStateOf(BirthDateHelper.extractDigits(initial?.birthDate ?: "")) }
     var avatar by remember { mutableStateOf(initial?.avatar ?: BabyAvatar.BEAR) }
 
-    AlertDialog(
+    val dateValidation = remember(birthDigits) { BirthDateHelper.validate(birthDigits) }
+    val canSave = name.isNotBlank() &&
+        (dateValidation is BirthDateValidation.Empty || dateValidation is BirthDateValidation.Valid)
+
+    val dateVisual = remember(glass.textPrimary, glass.textSecondary) {
+        LockedDashDateVisualTransformation(
+            digitColor = glass.textPrimary,
+            dashColor = Color(0xFF6366F1),
+            placeholderColor = glass.textSecondary.copy(alpha = 0.42f)
+        )
+    }
+
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "添加新宝宝档案" else "编辑宝宝档案") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("宝宝昵称（如：旺仔 / 妹妹）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        val shape = RoundedCornerShape(28.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .heightIn(max = 680.dp)
+                .clip(shape)
+                .background(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(glass.glassFillTop, glass.glassFillBottom)
+                    )
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("男宝", "女宝", "宝宝").forEach { g ->
-                        FilterChip(
-                            selected = gender == g,
-                            onClick = { gender = g },
-                            label = { Text(g, fontSize = 12.sp) }
-                        )
+                .border(1.2.dp, glass.glassBorder, shape)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // 标题栏 + 右上关闭按钮
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (initial == null) "添加宝宝档案" else "编辑宝宝档案",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = glass.textPrimary
+                    )
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "关闭", tint = glass.textSecondary)
                     }
                 }
-                OutlinedTextField(
-                    value = birthDate,
-                    onValueChange = { birthDate = it },
-                    label = { Text("出生日期（可选，格式 2023-06-01）") },
-                    placeholder = { Text("用于自动匹配 AASM 睡眠基准与清醒窗口") },
-                    singleLine = true,
+
+                // 顶部实时身份预览卡
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = glass.chipSurface.copy(alpha = 0.7f),
                     modifier = Modifier.fillMaxWidth()
-                )
-                Text("选择卡通头像：", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    BabyAvatar.entries.forEach { av ->
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.clickable { avatar = av }
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.35f)),
+                            contentAlignment = Alignment.Center
                         ) {
-                            BabyAvatarBadge(avatar = av, size = 44.dp, selected = avatar == av)
-                            Spacer(Modifier.height(2.dp))
-                            Text(av.label, fontSize = 10.sp)
+                            BabyAvatarBadge(avatar = avatar, size = 58.dp, selected = true)
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = name.ifBlank { "给宝宝起个可爱昵称" },
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (name.isBlank()) glass.textSecondary else glass.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            val agePreview = when (dateValidation) {
+                                is BirthDateValidation.Valid -> "${dateValidation.ageText} · ${dateValidation.formattedDate}"
+                                else -> "未设置出生日期"
+                            }
+                            Text(
+                                text = "$gender · $agePreview",
+                                fontSize = 12.sp,
+                                color = glass.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                if (name.isNotBlank()) {
-                    onConfirm(name.trim(), gender, birthDate.trim(), avatar)
+
+                // 1. 宝宝昵称
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("宝宝昵称", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = glass.textPrimary)
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { if (it.length <= 16) name = it },
+                        placeholder = { Text("例如：旺仔 / 朵朵 / 小宝") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp)
+                    )
                 }
-            }) { Text("保存") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
+
+                // 2. 性别（等宽 3 栏分段选择）
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("宝宝性别", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = glass.textPrimary)
+                    val genderSpecs = listOf(
+                        "男宝" to Color(0xFF3B82F6),
+                        "女宝" to Color(0xFFEC4899),
+                        "宝宝" to Color(0xFF8B5CF6)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        genderSpecs.forEach { (g, accent) ->
+                            GlassSelectTile(
+                                title = g,
+                                selected = gender == g,
+                                accentColor = accent,
+                                onClick = { gender = g },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                // 3. 出生日期（系统锁定「-」，纯数字键盘连续输入 8 位数字即可）
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("出生日期（选填）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = glass.textPrimary)
+                        Text("横杠「-」已锁定，仅输数字", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                    }
+                    OutlinedTextField(
+                        value = birthDigits,
+                        onValueChange = { incoming ->
+                            birthDigits = BirthDateHelper.extractDigits(incoming)
+                        },
+                        singleLine = true,
+                        visualTransformation = dateVisual,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        trailingIcon = {
+                            if (birthDigits.isNotEmpty()) {
+                                IconButton(onClick = { birthDigits = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "清空日期", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        },
+                        isError = dateValidation is BirthDateValidation.Invalid,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                    when (dateValidation) {
+                        is BirthDateValidation.Empty -> {
+                            Text(
+                                text = "连续输入 8 位数字（如 20230601），系统自动匹配科学睡眠基准",
+                                fontSize = 11.sp,
+                                color = glass.textSecondary
+                            )
+                        }
+                        is BirthDateValidation.Incomplete -> {
+                            Text(
+                                text = "请继续输入完整 8 位数字（还差 ${dateValidation.remainingDigits} 位）",
+                                fontSize = 11.sp,
+                                color = StatusMild
+                            )
+                        }
+                        is BirthDateValidation.Valid -> {
+                            Text(
+                                text = "已识别：${dateValidation.formattedDate}（约 ${dateValidation.ageText}）",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = StatusRefreshed
+                            )
+                        }
+                        is BirthDateValidation.Invalid -> {
+                            Text(
+                                text = dateValidation.reason,
+                                fontSize = 11.sp,
+                                color = StatusHeavy
+                            )
+                        }
+                    }
+                }
+
+                // 4. 卡通头像（严格 3×2 居中对称网格）
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("选择卡通头像", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = glass.textPrimary)
+                    val avatarRows = remember { BabyAvatar.entries.chunked(3) }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        avatarRows.forEach { rowAvatars ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                rowAvatars.forEach { av ->
+                                    val isSel = avatar == av
+                                    Surface(
+                                        onClick = { avatar = av },
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = if (isSel) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = if (glass.isDark) 0.28f else 0.14f)
+                                        } else {
+                                            glass.chipSurface.copy(alpha = 0.45f)
+                                        },
+                                        border = BorderStroke(
+                                            width = if (isSel) 1.5.dp else 1.dp,
+                                            color = if (isSel) MaterialTheme.colorScheme.primary else glass.glassBorder
+                                        ),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            BabyAvatarBadge(avatar = av, size = 44.dp, selected = isSel)
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                text = av.label,
+                                                fontSize = 11.sp,
+                                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (isSel) MaterialTheme.colorScheme.primary else glass.textPrimary,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 5. 底部等宽双按钮
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Text("取消", fontSize = 14.sp)
+                    }
+                    Button(
+                        onClick = {
+                            val isoDate = if (dateValidation is BirthDateValidation.Valid) {
+                                dateValidation.formattedDate
+                            } else {
+                                ""
+                            }
+                            onConfirm(name.trim(), gender, isoDate, avatar)
+                        },
+                        enabled = canSave,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Text("保存档案", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
         }
-    )
+    }
 }

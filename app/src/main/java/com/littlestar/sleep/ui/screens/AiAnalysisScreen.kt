@@ -2,6 +2,7 @@ package com.littlestar.sleep.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -131,7 +132,7 @@ fun AiAnalysisScreen(
                             )
                             Spacer(Modifier.width(6.dp))
                         }
-                        Text("生成近 7 天周报", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text("生成 7 天周报", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                     FilledTonalButton(
                         onClick = { onGenerateReport(30) },
@@ -139,7 +140,7 @@ fun AiAnalysisScreen(
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Text("生成近 30 天月报", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("生成 30 天月报", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                 }
                 if (recordsCount == 0) {

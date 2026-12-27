@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -22,6 +23,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.littlestar.sleep.ui.theme.LocalGlassColors
 
 /**
@@ -138,4 +140,56 @@ fun GlassCard(
         .padding(contentPadding)
 
     Column(modifier = baseModifier, content = content)
+}
+
+
+/**
+ * 统一的毛玻璃等宽单选/多选卡片按钮（用于 2x2 / 3x1 / 4x2 规整网格，彻底杜绝左右滑动与文字挤断）
+ */
+@Composable
+fun GlassSelectTile(
+    title: String,
+    subtitle: String? = null,
+    selected: Boolean,
+    accentColor: Color = androidx.compose.material3.MaterialTheme.colorScheme.primary,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val glass = LocalGlassColors.current
+    val shape = RoundedCornerShape(14.dp)
+    val bgColor = if (selected) {
+        accentColor.copy(alpha = if (glass.isDark) 0.28f else 0.14f)
+    } else {
+        glass.chipSurface.copy(alpha = 0.55f)
+    }
+    val borderColor = if (selected) accentColor else glass.glassBorder
+
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(bgColor)
+            .border(width = if (selected) 1.5.dp else 1.dp, color = borderColor, shape = shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally
+    ) {
+        androidx.compose.material3.Text(
+            text = title,
+            fontSize = 13.sp,
+            fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.SemiBold,
+            color = if (selected) accentColor else glass.textPrimary,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+        )
+        if (!subtitle.isNullOrBlank()) {
+            androidx.compose.foundation.layout.Spacer(Modifier.height(2.dp))
+            androidx.compose.material3.Text(
+                text = subtitle,
+                fontSize = 10.sp,
+                color = glass.textSecondary,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
+        }
+    }
 }

@@ -1,8 +1,5 @@
 package com.littlestar.sleep.data
 
-/**
- * 次日早上起床状态
- */
 enum class WakeUpStatus(
     val code: Int,
     val label: String,

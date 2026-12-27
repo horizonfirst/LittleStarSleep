@@ -1,5 +1,6 @@
 package com.littlestar.sleep.domain
 
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -16,6 +17,16 @@ object TimeUtils {
 
     fun formatShortDate(date: LocalDate): String = date.format(shortDateFormatter)
 
+    fun isWeekendNight(dateStr: String): Boolean {
+        return try {
+            val dow = parseDate(dateStr).dayOfWeek
+            // 周五晚和周六晚通常对应周末作息（次日不用早起）
+            dow == DayOfWeek.FRIDAY || dow == DayOfWeek.SATURDAY
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun formatChineseDate(date: LocalDate): String {
         val weekday = when (date.dayOfWeek.value) {
             1 -> "周一"
@@ -29,9 +40,6 @@ object TimeUtils {
         return "${date.format(cnDateFormatter)} $weekday"
     }
 
-    /**
-     * 夜间打卡归属日期：凌晨 00:00~04:59 记入前一天晚上的睡眠记录
-     */
     fun currentSleepTargetDate(
         nowDate: LocalDate = LocalDate.now(),
         nowTime: LocalTime = LocalTime.now()
@@ -39,22 +47,26 @@ object TimeUtils {
         return if (nowTime.hour < 5) nowDate.minusDays(1) else nowDate
     }
 
-    /**
-     * 将夜间时间（如 19:00 ~ 次日 05:59）转换为距离当天中午 12:00 的分钟数
-     */
     fun nightClockToOffsetMinutes(hour: Int, minute: Int): Int {
-        return if (hour >= 12) {
-            (hour - 12) * 60 + minute
-        } else {
-            (hour + 12) * 60 + minute
-        }
+        return if (hour >= 12) (hour - 12) * 60 + minute else (hour + 12) * 60 + minute
     }
 
-    /**
-     * 将次日早上起床时间（如 05:00 ~ 13:59）转换为距离前一天中午 12:00 的分钟数
-     */
     fun morningClockToOffsetMinutes(hour: Int, minute: Int): Int {
         return (hour + 12) * 60 + minute
+    }
+
+    fun dayClockToMinutes(hour: Int, minute: Int): Int {
+        return hour.coerceIn(0, 23) * 60 + minute.coerceIn(0, 59)
+    }
+
+    fun dayMinutesToClock(dayMinutes: Int): Pair<Int, Int> {
+        val norm = ((dayMinutes % 1440) + 1440) % 1440
+        return (norm / 60) to (norm % 60)
+    }
+
+    fun formatDayMinutes(dayMinutes: Int): String {
+        val (h, m) = dayMinutesToClock(dayMinutes)
+        return formatClock(h, m)
     }
 
     fun parseClockToNightOffset(hhmm: String): Int? {
@@ -75,20 +87,14 @@ object TimeUtils {
         return morningClockToOffsetMinutes(h, m)
     }
 
-    /**
-     * 将距离中午 12:00 的分钟偏移量还原为 24 小时制 (hour, minute)
-     */
     fun offsetMinutesToClock(offsetMinutes: Int): Pair<Int, Int> {
         val normalized = ((offsetMinutes + 12 * 60) % (24 * 60) + (24 * 60)) % (24 * 60)
         return (normalized / 60) to (normalized % 60)
     }
 
-    /**
-     * 格式化为 HH:mm
-     */
     fun formatOffsetMinutes(offsetMinutes: Int): String {
         val (h, m) = offsetMinutesToClock(offsetMinutes)
-        return String.format(Locale.getDefault(), "%02d:%02d", h, m)
+        return formatClock(h, m)
     }
 
     fun formatClock(hour: Int, minute: Int): String {

@@ -3,6 +3,7 @@ package com.littlestar.sleep.reminder
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.littlestar.sleep.data.AppPreferences
 import com.littlestar.sleep.data.SleepDatabase
 import com.littlestar.sleep.domain.SleepAnalyzer
 import com.littlestar.sleep.widget.SleepWidgetProvider
@@ -10,9 +11,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
-/**
- * 手机重启、修改系统时间或应用升级后，自动恢复睡前定时提醒并刷新桌面小组件
- */
 class BootReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -29,19 +27,30 @@ class BootReceiver : BroadcastReceiver() {
         val appContext = context.applicationContext
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val records = SleepDatabase.getInstance(appContext).sleepDao().getAllRecordsOnce()
-                val analysis = SleepAnalyzer.analyze(records)
-                val settings = ReminderPreferences.load(appContext)
+                val dao = SleepDatabase.getInstance(appContext).sleepDao()
+                val activeId = AppPreferences.getActiveBabyId(appContext)
+                val baby = dao.getBabyById(activeId) ?: dao.getAllBabiesOnce().firstOrNull()
+                val records = if (baby != null) dao.getRecordsForBabyOnce(baby.id) else emptyList()
+                val analysis = SleepAnalyzer.analyze(records, baby?.ageInMonths())
 
-                if (settings.enabled) {
-                    BedtimeReminderScheduler.syncSchedule(
+                val bedSettings = AppPreferences.getBedtimeReminder(appContext)
+                if (bedSettings.enabled) {
+                    ReminderScheduler.syncBedtimeSchedule(
                         context = appContext,
-                        settings = settings,
+                        settings = bedSettings,
                         recommendedBedtimeMinutes = analysis.recommendedBedtimeMinutes
                     )
                 }
 
-                SleepWidgetProvider.refreshWidgetsNow(appContext)
+                val morningSettings = AppPreferences.getMorningReminder(appContext)
+                if (morningSettings.enabled) {
+                    ReminderScheduler.syncMorningSchedule(
+                        context = appContext,
+                        settings = morningSettings
+                    )
+                }
+
+                SleepWidgetProvider.refreshAllWidgetsNow(appContext)
             } finally {
                 pendingResult.finish()
             }

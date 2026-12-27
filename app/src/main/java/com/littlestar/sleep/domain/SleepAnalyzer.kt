@@ -4,6 +4,7 @@ import com.littlestar.sleep.data.SleepRecord
 import com.littlestar.sleep.data.WakeUpStatus
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
+import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -14,6 +15,27 @@ enum class ConfidenceLevel(val label: String, val detail: String) {
     HIGH("精准推算", "已积累 14 天以上数据，推算结果稳定可靠")
 }
 
+data class WeekdayWeekendStats(
+    val weekdayCount: Int,
+    val weekendCount: Int,
+    val weekdayAvgBedMinutes: Int?,
+    val weekendAvgBedMinutes: Int?,
+    val weekdayAvgSleepMinutes: Int?,
+    val weekendAvgSleepMinutes: Int?,
+    val weekdayRefreshedRate: Int?,
+    val weekendRefreshedRate: Int?,
+    val socialJetlagMinutes: Int? // 周末比工作日平均晚睡多少分钟
+)
+
+data class DaytimeNapAnalysis(
+    val daysWithNaps: Int,
+    val avgNapMinutesOnNapDays: Int?,
+    val avgNapMinutesAllDays: Int?,
+    val avgLatencyWithLongNap: Int?,  // 午睡 > 90分钟时的平均入睡耗时
+    val avgLatencyWithShortNap: Int?, // 午睡 <= 90分钟或未午睡时的平均入睡耗时
+    val lateNapEndWarning: String?
+)
+
 data class OptimalSleepAnalysis(
     val totalRecords: Int,
     val evaluatedRecords: Int,
@@ -23,20 +45,29 @@ data class OptimalSleepAnalysis(
     val avgBedtimeMinutes: Int?,
     val avgSleepTimeMinutes: Int?,
     val avgLatencyMinutes: Int?,
-    val avgTotalSleepMinutes: Int?,
+    val avgNightSleepMinutes: Int?,
+    val avgTotal24hSleepMinutes: Int?,
+    val avgNightWakings: Double?,
     val refreshedRatePercent: Int?,
     val lateThresholdMinutes: Int?,
+    val weekdayWeekend: WeekdayWeekendStats,
+    val napAnalysis: DaytimeNapAnalysis,
+    val topNegativeTags: List<Pair<String, Int>>, // (标签名, 伴随赖床概率%)
     val insights: List<String>
 )
 
-/**
- * 宝宝最佳上床与入睡时间推算引擎
- */
 object SleepAnalyzer {
 
     private const val MIN_REQUIRED_EVALUATED = 3
 
-    fun analyze(records: List<SleepRecord>, today: LocalDate = LocalDate.now()): OptimalSleepAnalysis {
+    fun analyze(
+        records: List<SleepRecord>,
+        babyAgeMonths: Int? = null,
+        today: LocalDate = LocalDate.now()
+    ): OptimalSleepAnalysis {
+        val emptyWW = WeekdayWeekendStats(0, 0, null, null, null, null, null, null, null)
+        val emptyNap = DaytimeNapAnalysis(0, null, null, null, null, null)
+
         if (records.isEmpty()) {
             return OptimalSleepAnalysis(
                 totalRecords = 0,
@@ -47,18 +78,78 @@ object SleepAnalyzer {
                 avgBedtimeMinutes = null,
                 avgSleepTimeMinutes = null,
                 avgLatencyMinutes = null,
-                avgTotalSleepMinutes = null,
+                avgNightSleepMinutes = null,
+                avgTotal24hSleepMinutes = null,
+                avgNightWakings = null,
                 refreshedRatePercent = null,
                 lateThresholdMinutes = null,
-                insights = listOf("开始记录今晚的上床与入睡时间，明早补充起床状态，积累 3 天后即可推算专属作息！")
+                weekdayWeekend = emptyWW,
+                napAnalysis = emptyNap,
+                topNegativeTags = emptyList(),
+                insights = listOf("开始记录今晚的上床、入睡与白天小睡时间，明早补充起床状态，积累 3 天后即可推算专属作息！")
             )
         }
 
         val avgBed = records.map { it.bedtimeMinutes }.average().roundToInt()
         val avgSleep = records.map { it.sleepTimeMinutes }.average().roundToInt()
         val avgLatency = records.map { it.sleepLatencyMinutes }.average().roundToInt()
-        val totalSleeps = records.mapNotNull { it.totalSleepMinutes }
-        val avgTotalSleep = if (totalSleeps.isNotEmpty()) totalSleeps.average().roundToInt() else null
+        val nightSleeps = records.mapNotNull { it.totalNightSleepMinutes }
+        val avgNightSleep = if (nightSleeps.isNotEmpty()) nightSleeps.average().roundToInt() else null
+        val total24hSleeps = records.mapNotNull { it.total24hSleepMinutes }
+        val avgTotal24h = if (total24hSleeps.isNotEmpty()) total24hSleeps.average().roundToInt() else null
+        val avgWakings = records.map { it.nightWakings.size }.average()
+
+        // ===== 白天小睡联合分析 =====
+        val napDays = records.filter { it.totalDaytimeNapMinutes > 0 }
+        val avgNapOnNapDays = if (napDays.isNotEmpty()) napDays.map { it.totalDaytimeNapMinutes }.average().roundToInt() else null
+        val avgNapAll = records.map { it.totalDaytimeNapMinutes }.average().roundToInt()
+        val longNapDays = records.filter { it.totalDaytimeNapMinutes > 90 }
+        val shortOrNoNapDays = records.filter { it.totalDaytimeNapMinutes <= 90 }
+        val latLong = if (longNapDays.isNotEmpty()) longNapDays.map { it.sleepLatencyMinutes }.average().roundToInt() else null
+        val latShort = if (shortOrNoNapDays.isNotEmpty()) shortOrNoNapDays.map { it.sleepLatencyMinutes }.average().roundToInt() else null
+        val lateNapEndDays = napDays.filter { (it.lastNapEndDayMinutes ?: 0) >= 15 * 60 + 30 }
+        val lateNapWarning = if (lateNapEndDays.isNotEmpty()) {
+            val lateAvgLat = lateNapEndDays.map { it.sleepLatencyMinutes }.average().roundToInt()
+            "有 ${lateNapEndDays.size} 天下午 15:30 之后才结束小睡，这些天晚上平均入睡耗时 ${lateAvgLat} 分钟。"
+        } else null
+
+        val napAnalysis = DaytimeNapAnalysis(
+            daysWithNaps = napDays.size,
+            avgNapMinutesOnNapDays = avgNapOnNapDays,
+            avgNapMinutesAllDays = avgNapAll,
+            avgLatencyWithLongNap = latLong,
+            avgLatencyWithShortNap = latShort,
+            lateNapEndWarning = lateNapWarning
+        )
+
+        // ===== 工作日 vs 周末作息对比 [D] =====
+        val weekdayRecs = records.filter { !TimeUtils.isWeekendNight(it.date) }
+        val weekendRecs = records.filter { TimeUtils.isWeekendNight(it.date) }
+        val wdBed = weekdayRecs.takeIf { it.isNotEmpty() }?.map { it.bedtimeMinutes }?.average()?.roundToInt()
+        val weBed = weekendRecs.takeIf { it.isNotEmpty() }?.map { it.bedtimeMinutes }?.average()?.roundToInt()
+        val wdSleep = weekdayRecs.takeIf { it.isNotEmpty() }?.map { it.sleepTimeMinutes }?.average()?.roundToInt()
+        val weSleep = weekendRecs.takeIf { it.isNotEmpty() }?.map { it.sleepTimeMinutes }?.average()?.roundToInt()
+        val wdEval = weekdayRecs.filter { it.wakeUpStatus != WakeUpStatus.PENDING }
+        val weEval = weekendRecs.filter { it.wakeUpStatus != WakeUpStatus.PENDING }
+        val wdRefRate = wdEval.takeIf { it.isNotEmpty() }?.let { list ->
+            ((list.count { it.wakeUpStatus == WakeUpStatus.REFRESHED }.toDouble() / list.size) * 100).roundToInt()
+        }
+        val weRefRate = weEval.takeIf { it.isNotEmpty() }?.let { list ->
+            ((list.count { it.wakeUpStatus == WakeUpStatus.REFRESHED }.toDouble() / list.size) * 100).roundToInt()
+        }
+        val socialJetlag = if (wdSleep != null && weSleep != null) weSleep - wdSleep else null
+
+        val wwStats = WeekdayWeekendStats(
+            weekdayCount = weekdayRecs.size,
+            weekendCount = weekendRecs.size,
+            weekdayAvgBedMinutes = wdBed,
+            weekendAvgBedMinutes = weBed,
+            weekdayAvgSleepMinutes = wdSleep,
+            weekendAvgSleepMinutes = weSleep,
+            weekdayRefreshedRate = wdRefRate,
+            weekendRefreshedRate = weRefRate,
+            socialJetlagMinutes = socialJetlag
+        )
 
         val evaluated = records.filter { it.wakeUpStatus != WakeUpStatus.PENDING }
         val evaluatedCount = evaluated.size
@@ -74,9 +165,14 @@ object SleepAnalyzer {
                 avgBedtimeMinutes = avgBed,
                 avgSleepTimeMinutes = avgSleep,
                 avgLatencyMinutes = avgLatency,
-                avgTotalSleepMinutes = avgTotalSleep,
+                avgNightSleepMinutes = avgNightSleep,
+                avgTotal24hSleepMinutes = avgTotal24h,
+                avgNightWakings = avgWakings,
                 refreshedRatePercent = null,
                 lateThresholdMinutes = null,
+                weekdayWeekend = wwStats,
+                napAnalysis = napAnalysis,
+                topNegativeTags = emptyList(),
                 insights = listOf(
                     "目前已记录 ${records.size} 天，其中 $evaluatedCount 天已填写次日起床状态。",
                     "再补充 $remaining 天「早上起床状态」，系统就能自动推算最佳上床与入睡时间。"
@@ -97,6 +193,23 @@ object SleepAnalyzer {
         }
         val refreshedRate = ((refreshedRecords.size.toDouble() / evaluatedCount) * 100).roundToInt()
 
+        // ===== 睡前标签与赖床关联分析 [A] =====
+        val tagStats = mutableMapOf<String, Pair<Int, Int>>() // tag -> (reluctantCount, totalCount)
+        evaluated.forEach { rec ->
+            val isBad = rec.wakeUpStatus != WakeUpStatus.REFRESHED
+            rec.bedtimeTagSet.forEach { tag ->
+                val prev = tagStats[tag] ?: (0 to 0)
+                tagStats[tag] = (prev.first + if (isBad) 1 else 0) to (prev.second + 1)
+            }
+        }
+        val topNegTags = tagStats.entries
+            .filter { it.value.second >= 2 }
+            .map { it.key to ((it.value.first.toDouble() / it.value.second) * 100).roundToInt() }
+            .filter { it.second >= 50 }
+            .sortedByDescending { it.second }
+            .take(3)
+
+        // ===== 加权评分推算最佳上床与入睡时间 =====
         data class ScoredRecord(val record: SleepRecord, val weight: Double)
 
         val scored = evaluated.map { rec ->
@@ -107,7 +220,8 @@ object SleepAnalyzer {
                 latency < 5 -> -5.0
                 else -> 0.0
             }
-            val qualityScore = (rec.wakeUpStatus.baseScore + latencyAdjust).coerceAtLeast(5.0)
+            val wakingPenalty = min(15.0, rec.nightWakings.size * 4.0)
+            val qualityScore = (rec.wakeUpStatus.baseScore + latencyAdjust - wakingPenalty).coerceAtLeast(5.0)
             val daysAgo = try {
                 ChronoUnit.DAYS.between(TimeUtils.parseDate(rec.date), today).coerceAtLeast(0)
             } catch (_: Exception) {
@@ -125,7 +239,6 @@ object SleepAnalyzer {
             val goodScored = scored.filter { it.record.wakeUpStatus == WakeUpStatus.REFRESHED }
             val weightSum = goodScored.sumOf { it.weight }
             recommendedSleepRaw = (goodScored.sumOf { it.record.sleepTimeMinutes * it.weight } / weightSum).roundToInt()
-
             val idealLatency = (goodScored.sumOf { it.record.sleepLatencyMinutes * it.weight } / weightSum)
                 .roundToInt()
                 .coerceIn(12, 25)
@@ -149,16 +262,12 @@ object SleepAnalyzer {
             val badAvgSleep = reluctantRecords.map { it.sleepTimeMinutes }.average()
             if (badAvgSleep > goodAvgSleep + 8) {
                 TimeUtils.roundToNearest5Minutes(((goodAvgSleep + badAvgSleep) / 2.0).roundToInt())
-            } else {
-                null
-            }
-        } else {
-            null
-        }
+            } else null
+        } else null
 
         val insights = buildList {
             if (shiftedEarlierForReluctance) {
-                add("近期早上赖床频率偏高，系统已在现有作息基础上建议提前 15~20 分钟入睡，建议连续尝试 5 天观察变化。")
+                add("近期早上赖床频率偏高，系统已在现有作息基础上建议提前 15~20 分钟入睡，连续尝试 5 天观察变化。")
             } else {
                 add(
                     "在表现最好的「自然醒」记录中，宝宝多在 ${TimeUtils.formatOffsetMinutes(recSleep)} 左右入睡，" +
@@ -173,25 +282,36 @@ object SleepAnalyzer {
                     ((lateReluctantCount.toDouble() / lateDays.size) * 100).roundToInt()
                 } else 0
                 add(
-                    "警戒线提醒：当入睡时间晚于 ${TimeUtils.formatOffsetMinutes(lateThreshold)} 时，" +
-                        "次日出现赖床的概率达到 $lateReluctantPct%（${lateReluctantCount}/${lateDays.size}天）。"
+                    "易赖床警戒线：当入睡晚于 ${TimeUtils.formatOffsetMinutes(lateThreshold)} 时，" +
+                        "次日赖床概率达 $lateReluctantPct%（${lateReluctantCount}/${lateDays.size}天）。"
                 )
             }
 
-            when {
-                avgLatency > 32 -> add(
-                    "平均入睡耗时 ${avgLatency} 分钟偏长，可能上床时还不困或睡前过于兴奋，建议睡前 30 分钟减少屏幕/剧烈玩耍，改用绘本或轻音乐过渡。"
-                )
-                avgLatency < 7 && reluctantRecords.size > refreshedRecords.size -> add(
-                    "宝宝平均 ${avgLatency} 分钟即秒睡且次日易赖床，可能存在轻度睡眠不足，建议把上床时间再提前 15 分钟。"
-                )
-                else -> add(
-                    "当前平均入睡耗时 ${avgLatency} 分钟，处于较为健康的睡前过渡节奏。"
-                )
+            if (socialJetlag != null && abs(socialJetlag) >= 25) {
+                val dir = if (socialJetlag > 0) "晚睡" else "早睡"
+                add("社会时差提醒：周末平均比工作日${dir} ${abs(socialJetlag)} 分钟，建议将周末入睡偏移控制在 30 分钟以内，减少周一赖床。")
             }
 
-            if (avgTotalSleep != null) {
-                add("已记录起床时间的日期中，夜间平均睡眠时长为 ${TimeUtils.formatDuration(avgTotalSleep)}。")
+            if (latLong != null && latShort != null && latLong - latShort >= 10) {
+                add("午睡影响观察：白天午睡超过 90 分钟的日子，晚上平均入睡耗时 ${latLong} 分钟（比午睡较短的日子多 ${latLong - latShort} 分钟），可适当控制午睡时长。")
+            }
+
+            if (lateNapWarning != null) {
+                add(lateNapWarning)
+            }
+
+            if (topNegTags.isNotEmpty()) {
+                val tagDesc = topNegTags.joinToString("、") { "「${it.first}」(${it.second}%)" }
+                add("睡前因素洞察：带有 $tagDesc 标签的夜晚次日赖床比例较高，建议重点关注调整。")
+            }
+
+            if (avgTotal24h != null) {
+                val bench = SleepBenchmark.forAgeMonths(babyAgeMonths)
+                val status = bench.evaluateTotalSleep(avgTotal24h)
+                add(
+                    "24小时睡眠基准（${bench.ageGroupLabel}）：日均总睡眠 ${TimeUtils.formatDuration(avgTotal24h)}，" +
+                        "处于科学推荐区间（${bench.minTotalMinutes / 60}~${bench.maxTotalMinutes / 60}小时）的「${status.label}」水平。"
+                )
             }
         }
 
@@ -204,9 +324,14 @@ object SleepAnalyzer {
             avgBedtimeMinutes = avgBed,
             avgSleepTimeMinutes = avgSleep,
             avgLatencyMinutes = avgLatency,
-            avgTotalSleepMinutes = avgTotalSleep,
+            avgNightSleepMinutes = avgNightSleep,
+            avgTotal24hSleepMinutes = avgTotal24h,
+            avgNightWakings = avgWakings,
             refreshedRatePercent = refreshedRate,
             lateThresholdMinutes = lateThreshold,
+            weekdayWeekend = wwStats,
+            napAnalysis = napAnalysis,
+            topNegativeTags = topNegTags,
             insights = insights
         )
     }

@@ -3,15 +3,13 @@ package com.littlestar.sleep.reminder
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.littlestar.sleep.data.AppPreferences
 import com.littlestar.sleep.data.SleepDatabase
 import com.littlestar.sleep.domain.SleepAnalyzer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
-/**
- * 到点触发睡前提醒通知，并自动排期明天的闹钟
- */
 class BedtimeReminderReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -19,21 +17,27 @@ class BedtimeReminderReceiver : BroadcastReceiver() {
         val appContext = context.applicationContext
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val settings = ReminderPreferences.load(appContext)
+                val settings = AppPreferences.getBedtimeReminder(appContext)
                 if (!settings.enabled) return@launch
 
-                val records = SleepDatabase.getInstance(appContext).sleepDao().getAllRecordsOnce()
-                val analysis = SleepAnalyzer.analyze(records)
+                val dao = SleepDatabase.getInstance(appContext).sleepDao()
+                val activeId = AppPreferences.getActiveBabyId(appContext)
+                val baby = dao.getBabyById(activeId) ?: dao.getAllBabiesOnce().firstOrNull()
+                val babyId = baby?.id ?: activeId
+                val babyName = baby?.name ?: "宝宝"
+
+                val records = dao.getRecordsForBabyOnce(babyId)
+                val analysis = SleepAnalyzer.analyze(records, baby?.ageInMonths())
 
                 NotificationHelper.showBedtimeReminder(
                     context = appContext,
+                    babyName = babyName,
                     recommendedBedtimeMinutes = analysis.recommendedBedtimeMinutes,
                     leadMinutes = if (settings.followRecommended) settings.leadMinutes else 0,
                     isTest = false
                 )
 
-                // 为次日继续安排定时提醒
-                BedtimeReminderScheduler.syncSchedule(
+                ReminderScheduler.syncBedtimeSchedule(
                     context = appContext,
                     settings = settings,
                     recommendedBedtimeMinutes = analysis.recommendedBedtimeMinutes,

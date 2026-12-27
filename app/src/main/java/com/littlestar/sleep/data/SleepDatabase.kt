@@ -6,8 +6,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 
 @Database(
-    entities = [SleepRecord::class],
-    version = 1,
+    entities = [BabyProfile::class, SleepRecord::class, AiReportRecord::class],
+    version = 2,
     exportSchema = false
 )
 abstract class SleepDatabase : RoomDatabase() {
@@ -23,7 +23,10 @@ abstract class SleepDatabase : RoomDatabase() {
                     context.applicationContext,
                     SleepDatabase::class.java,
                     "little_star_sleep.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .fallbackToDestructiveMigration()
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

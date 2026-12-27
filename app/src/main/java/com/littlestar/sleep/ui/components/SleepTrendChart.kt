@@ -47,14 +47,15 @@ import com.littlestar.sleep.data.WakeUpStatus
 import com.littlestar.sleep.domain.TimeUtils
 import com.littlestar.sleep.ui.ChartRange
 import com.littlestar.sleep.ui.theme.ChartBedtimeLine
-import com.littlestar.sleep.ui.theme.ChartLatencyFill
+import com.littlestar.sleep.ui.theme.ChartLatencyFillDay
+import com.littlestar.sleep.ui.theme.ChartLatencyFillNight
 import com.littlestar.sleep.ui.theme.ChartRecommendLine
 import com.littlestar.sleep.ui.theme.ChartSleepLine
+import com.littlestar.sleep.ui.theme.LocalGlassColors
 import com.littlestar.sleep.ui.theme.StatusHeavy
 import com.littlestar.sleep.ui.theme.StatusMild
 import com.littlestar.sleep.ui.theme.StatusPending
 import com.littlestar.sleep.ui.theme.StatusRefreshed
-import com.littlestar.sleep.ui.theme.TextSecondary
 import java.time.LocalDate
 import kotlin.math.abs
 
@@ -65,6 +66,7 @@ fun SleepTrendChart(
     recommendedBedtimeMinutes: Int?,
     modifier: Modifier = Modifier
 ) {
+    val glass = LocalGlassColors.current
     val today = remember { LocalDate.now() }
     val dates = remember(range, today) {
         (0 until range.days).map { offset ->
@@ -72,20 +74,11 @@ fun SleepTrendChart(
         }
     }
 
-    val recordMap = remember(records) {
-        records.associateBy { it.date }
-    }
-
+    val recordMap = remember(records) { records.associateBy { it.date } }
     val chartSlots = remember(dates, recordMap) {
-        dates.map { date ->
-            val key = TimeUtils.formatDate(date)
-            date to recordMap[key]
-        }
+        dates.map { date -> date to recordMap[TimeUtils.formatDate(date)] }
     }
-
-    val validRecords = remember(chartSlots) {
-        chartSlots.mapNotNull { it.second }
-    }
+    val validRecords = remember(chartSlots) { chartSlots.mapNotNull { it.second } }
 
     var selectedIndex by remember(range, records) {
         mutableStateOf(chartSlots.indexOfLast { it.second != null }.takeIf { it >= 0 })
@@ -110,15 +103,15 @@ fun SleepTrendChart(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(220.dp)
+                    .height(210.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                    .background(glass.chipSurface),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "该时间段内暂无睡眠记录\n记录后将自动绘制上床与入睡趋势曲线",
+                    text = "该时间段内暂无睡眠记录\n保存第一条记录后将自动绘制上床与入睡曲线",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
+                    color = glass.textSecondary,
                     textAlign = TextAlign.Center
                 )
             }
@@ -132,24 +125,26 @@ fun SleepTrendChart(
             }
             recommendedBedtimeMinutes?.let { add(it) }
         }
-        val rawMin = allTimes.min()
-        val rawMax = allTimes.max()
-        val minYMinutes = Math.floorDiv(rawMin - 20, 30) * 30
-        val maxYMinutes = (Math.floorDiv(rawMax + 35, 30) * 30).coerceAtLeast(minYMinutes + 90)
+        val minYMinutes = Math.floorDiv(allTimes.min() - 20, 30) * 30
+        val maxYMinutes = (Math.floorDiv(allTimes.max() + 35, 30) * 30).coerceAtLeast(minYMinutes + 90)
         val ySpan = (maxYMinutes - minYMinutes).toFloat()
 
         val density = LocalDensity.current
-        val labelPaint = remember(density) {
+        val axisHex = if (glass.isDark) "#B4BCD9" else "#64748B"
+        val gridColor = if (glass.isDark) Color(0x33FFFFFF) else Color(0x266366F1)
+        val fillColor = if (glass.isDark) ChartLatencyFillNight else ChartLatencyFillDay
+
+        val labelPaint = remember(density, axisHex) {
             Paint().apply {
-                color = android.graphics.Color.parseColor("#6B7280")
+                color = android.graphics.Color.parseColor(axisHex)
                 textSize = with(density) { 10.sp.toPx() }
                 isAntiAlias = true
                 textAlign = Paint.Align.RIGHT
             }
         }
-        val xLabelPaint = remember(density) {
+        val xLabelPaint = remember(density, axisHex) {
             Paint().apply {
-                color = android.graphics.Color.parseColor("#6B7280")
+                color = android.graphics.Color.parseColor(axisHex)
                 textSize = with(density) { 10.sp.toPx() }
                 isAntiAlias = true
                 textAlign = Paint.Align.CENTER
@@ -157,7 +152,7 @@ fun SleepTrendChart(
         }
         val recommendTextPaint = remember(density) {
             Paint().apply {
-                color = android.graphics.Color.parseColor("#00796B")
+                color = android.graphics.Color.parseColor("#10B981")
                 textSize = with(density) { 10.sp.toPx() }
                 isAntiAlias = true
                 typeface = Typeface.DEFAULT_BOLD
@@ -184,17 +179,14 @@ fun SleepTrendChart(
                         var bestDist = Float.MAX_VALUE
                         chartSlots.forEachIndexed { idx, (_, rec) ->
                             if (rec != null) {
-                                val x = leftPaddingPx + idx * stepX
-                                val dist = abs(tapOffset.x - x)
+                                val dist = abs(tapOffset.x - (leftPaddingPx + idx * stepX))
                                 if (dist < bestDist) {
                                     bestDist = dist
                                     bestIdx = idx
                                 }
                             }
                         }
-                        if (bestIdx != null) {
-                            selectedIndex = bestIdx
-                        }
+                        if (bestIdx != null) selectedIndex = bestIdx
                     }
                 }
         ) {
@@ -216,7 +208,7 @@ fun SleepTrendChart(
             while (tick <= maxYMinutes) {
                 val y = yForMinutes(tick)
                 drawLine(
-                    color = Color(0xFFE5E7EB),
+                    color = gridColor,
                     start = Offset(leftPaddingPx, y),
                     end = Offset(size.width - rightPaddingPx, y),
                     strokeWidth = 1.dp.toPx()
@@ -250,13 +242,13 @@ fun SleepTrendChart(
             }
 
             val validPoints = chartSlots.mapIndexedNotNull { idx, (_, rec) ->
-                if (rec != null) {
+                rec?.let {
                     Triple(
                         idx,
-                        Offset(xForIndex(idx), yForMinutes(rec.bedtimeMinutes)),
-                        Offset(xForIndex(idx), yForMinutes(rec.sleepTimeMinutes))
+                        Offset(xForIndex(idx), yForMinutes(it.bedtimeMinutes)),
+                        Offset(xForIndex(idx), yForMinutes(it.sleepTimeMinutes))
                     )
-                } else null
+                }
             }
 
             if (validPoints.size >= 2) {
@@ -270,19 +262,17 @@ fun SleepTrendChart(
                     }
                     close()
                 }
-                drawPath(path = fillPath, color = ChartLatencyFill)
+                drawPath(path = fillPath, color = fillColor)
 
                 val bedPath = Path().apply {
                     moveTo(validPoints.first().second.x, validPoints.first().second.y)
-                    for (i in 1 until validPoints.size) {
-                        lineTo(validPoints[i].second.x, validPoints[i].second.y)
-                    }
+                    for (i in 1 until validPoints.size) lineTo(validPoints[i].second.x, validPoints[i].second.y)
                 }
                 drawPath(
                     path = bedPath,
                     color = ChartBedtimeLine,
                     style = Stroke(
-                        width = if (range == ChartRange.WEEK) 2.5.dp.toPx() else 2.dp.toPx(),
+                        width = if (range == ChartRange.WEEK) 2.8.dp.toPx() else 2.dp.toPx(),
                         cap = StrokeCap.Round,
                         join = StrokeJoin.Round
                     )
@@ -290,15 +280,13 @@ fun SleepTrendChart(
 
                 val sleepPath = Path().apply {
                     moveTo(validPoints.first().third.x, validPoints.first().third.y)
-                    for (i in 1 until validPoints.size) {
-                        lineTo(validPoints[i].third.x, validPoints[i].third.y)
-                    }
+                    for (i in 1 until validPoints.size) lineTo(validPoints[i].third.x, validPoints[i].third.y)
                 }
                 drawPath(
                     path = sleepPath,
                     color = ChartSleepLine,
                     style = Stroke(
-                        width = if (range == ChartRange.WEEK) 2.5.dp.toPx() else 2.dp.toPx(),
+                        width = if (range == ChartRange.WEEK) 2.8.dp.toPx() else 2.dp.toPx(),
                         cap = StrokeCap.Round,
                         join = StrokeJoin.Round
                     )
@@ -309,7 +297,7 @@ fun SleepTrendChart(
                 if (selIdx in chartSlots.indices) {
                     val selX = xForIndex(selIdx)
                     drawLine(
-                        color = Color(0x553949AB),
+                        color = Color(0x666366F1),
                         start = Offset(selX, topPaddingPx),
                         end = Offset(selX, topPaddingPx + plotHeight),
                         strokeWidth = 1.5.dp.toPx(),
@@ -318,25 +306,16 @@ fun SleepTrendChart(
                 }
             }
 
-            val dotRadius = if (range == ChartRange.WEEK) 4.dp.toPx() else 2.8.dp.toPx()
+            val dotRadius = if (range == ChartRange.WEEK) 4.2.dp.toPx() else 2.8.dp.toPx()
             val statusDotY = topPaddingPx + plotHeight + 10.dp.toPx()
 
             validPoints.forEach { (idx, bedPt, sleepPt) ->
-                val isSelected = idx == selectedIndex
-                val r = if (isSelected) dotRadius * 1.5f else dotRadius
-
-                drawLine(
-                    color = Color(0x445C6BC0),
-                    start = bedPt,
-                    end = sleepPt,
-                    strokeWidth = 1.dp.toPx()
-                )
-
-                drawCircle(color = Color.White, radius = r + 1.5.dp.toPx(), center = bedPt)
-                drawCircle(color = ChartBedtimeLine, radius = r, center = bedPt)
-
-                drawCircle(color = Color.White, radius = r + 1.5.dp.toPx(), center = sleepPt)
-                drawCircle(color = ChartSleepLine, radius = r, center = sleepPt)
+                val r = if (idx == selectedIndex) dotRadius * 1.45f else dotRadius
+                drawLine(Color(0x556366F1), start = bedPt, end = sleepPt, strokeWidth = 1.dp.toPx())
+                drawCircle(Color.White, radius = r + 1.5.dp.toPx(), center = bedPt)
+                drawCircle(ChartBedtimeLine, radius = r, center = bedPt)
+                drawCircle(Color.White, radius = r + 1.5.dp.toPx(), center = sleepPt)
+                drawCircle(ChartSleepLine, radius = r, center = sleepPt)
 
                 val rec = chartSlots[idx].second
                 if (rec != null) {
@@ -357,8 +336,7 @@ fun SleepTrendChart(
             val xLabelY = size.height - 6.dp.toPx()
             val labelInterval = if (range == ChartRange.WEEK) 1 else 5
             chartSlots.forEachIndexed { idx, (date, _) ->
-                val shouldDraw = idx == 0 || idx == count - 1 || idx % labelInterval == 0
-                if (shouldDraw) {
+                if (idx == 0 || idx == count - 1 || idx % labelInterval == 0) {
                     drawContext.canvas.nativeCanvas.drawText(
                         TimeUtils.formatShortDate(date),
                         xForIndex(idx),
@@ -376,7 +354,7 @@ fun SleepTrendChart(
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("底部圆点表示次日起床状态：", fontSize = 11.sp, color = TextSecondary)
+            Text("底部圆点：", fontSize = 11.sp, color = glass.textSecondary)
             StatusMiniDot(StatusRefreshed, "自然醒")
             Spacer(Modifier.width(8.dp))
             StatusMiniDot(StatusMild, "轻度赖床")
@@ -389,8 +367,8 @@ fun SleepTrendChart(
         if (selectedSlot != null && selectedRecord != null) {
             Spacer(Modifier.height(10.dp))
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(14.dp),
+                color = glass.chipSurface,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -400,20 +378,35 @@ fun SleepTrendChart(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = TimeUtils.formatChineseDate(selectedSlot.first),
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            color = glass.textPrimary
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "上床 ${TimeUtils.formatOffsetMinutes(selectedRecord.bedtimeMinutes)}  ·  " +
+                            text = "上床 ${TimeUtils.formatOffsetMinutes(selectedRecord.bedtimeMinutes)} · " +
                                 "入睡 ${TimeUtils.formatOffsetMinutes(selectedRecord.sleepTimeMinutes)} " +
                                 "(耗时${selectedRecord.sleepLatencyMinutes}分)",
                             style = MaterialTheme.typography.bodyMedium,
-                            fontSize = 13.sp
+                            fontSize = 13.sp,
+                            color = glass.textPrimary
                         )
+                        if (selectedRecord.totalDaytimeNapMinutes > 0 || selectedRecord.nightWakings.isNotEmpty()) {
+                            val napStr = if (selectedRecord.totalDaytimeNapMinutes > 0) {
+                                "白天小睡 ${TimeUtils.formatDuration(selectedRecord.totalDaytimeNapMinutes)}"
+                            } else "无白天小睡"
+                            val wakStr = if (selectedRecord.nightWakings.isNotEmpty()) {
+                                " · 夜醒${selectedRecord.nightWakings.size}次"
+                            } else ""
+                            Text(
+                                text = napStr + wakStr,
+                                fontSize = 11.sp,
+                                color = glass.textSecondary
+                            )
+                        }
                     }
                     StatusBadge(status = selectedRecord.wakeUpStatus)
                 }
@@ -424,6 +417,7 @@ fun SleepTrendChart(
 
 @Composable
 private fun LegendItem(color: Color, label: String, isDashed: Boolean = false) {
+    val glass = LocalGlassColors.current
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             modifier = Modifier
@@ -433,12 +427,13 @@ private fun LegendItem(color: Color, label: String, isDashed: Boolean = false) {
                 .background(color)
         )
         Spacer(Modifier.width(5.dp))
-        Text(text = label, fontSize = 12.sp, color = TextSecondary)
+        Text(text = label, fontSize = 12.sp, color = glass.textSecondary)
     }
 }
 
 @Composable
 private fun StatusMiniDot(color: Color, text: String) {
+    val glass = LocalGlassColors.current
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             modifier = Modifier
@@ -447,17 +442,18 @@ private fun StatusMiniDot(color: Color, text: String) {
                 .background(color)
         )
         Spacer(Modifier.width(3.dp))
-        Text(text = text, fontSize = 11.sp, color = TextSecondary)
+        Text(text = text, fontSize = 11.sp, color = glass.textSecondary)
     }
 }
 
 @Composable
 fun StatusBadge(status: WakeUpStatus) {
+    val glass = LocalGlassColors.current
     val (bg, fg) = when (status) {
-        WakeUpStatus.REFRESHED -> Color(0xFFE8F5E9) to StatusRefreshed
-        WakeUpStatus.MILD_RELUCTANCE -> Color(0xFFFFF3E0) to StatusMild
-        WakeUpStatus.HEAVY_RELUCTANCE -> Color(0xFFFFEBEE) to StatusHeavy
-        WakeUpStatus.PENDING -> Color(0xFFECEFF1) to StatusPending
+        WakeUpStatus.REFRESHED -> glass.refreshedBg to StatusRefreshed
+        WakeUpStatus.MILD_RELUCTANCE -> glass.mildBg to StatusMild
+        WakeUpStatus.HEAVY_RELUCTANCE -> glass.heavyBg to StatusHeavy
+        WakeUpStatus.PENDING -> glass.pendingBg to StatusPending
     }
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -467,7 +463,7 @@ fun StatusBadge(status: WakeUpStatus) {
             text = status.shortLabel,
             color = fg,
             fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
         )
     }

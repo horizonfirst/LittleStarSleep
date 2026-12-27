@@ -5,21 +5,27 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.EditCalendar
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.ShowChart
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -29,44 +35,67 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.littlestar.sleep.domain.SleepReportShareGenerator
 import com.littlestar.sleep.domain.TimeUtils
+import com.littlestar.sleep.ui.components.BabyAvatarBadge
+import com.littlestar.sleep.ui.components.CartoonGlassBackground
+import com.littlestar.sleep.ui.components.CartoonIcon
+import com.littlestar.sleep.ui.components.CartoonIconKind
+import com.littlestar.sleep.ui.screens.AiAnalysisScreen
 import com.littlestar.sleep.ui.screens.HistoryScreen
+import com.littlestar.sleep.ui.screens.ProfileScreen
 import com.littlestar.sleep.ui.screens.RecordScreen
-import com.littlestar.sleep.ui.screens.ReminderSettingsScreen
 import com.littlestar.sleep.ui.screens.TrendAnalysisScreen
+import com.littlestar.sleep.ui.theme.LocalGlassColors
 import java.time.LocalDate
 
-private data class NavTab(
+private data class NavTabSpec(
     val title: String,
-    val icon: ImageVector
+    val icon: CartoonIconKind
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SleepApp(viewModel: SleepViewModel) {
+    val allBabies by viewModel.allBabies.collectAsStateWithLifecycle()
+    val activeBaby by viewModel.activeBaby.collectAsStateWithLifecycle()
     val allRecords by viewModel.allRecords.collectAsStateWithLifecycle()
+    val aiReports by viewModel.aiReports.collectAsStateWithLifecycle()
     val analysis by viewModel.analysis.collectAsStateWithLifecycle()
     val pendingRecentRecord by viewModel.pendingRecentRecord.collectAsStateWithLifecycle()
     val editorState by viewModel.editorState.collectAsStateWithLifecycle()
     val chartRange by viewModel.chartRange.collectAsStateWithLifecycle()
-    val reminderSettings by viewModel.reminderSettings.collectAsStateWithLifecycle()
-    val nextReminderLabel by viewModel.nextReminderLabel.collectAsStateWithLifecycle()
+    val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+    val ritualSteps by viewModel.ritualSteps.collectAsStateWithLifecycle()
+    val bedtimeReminder by viewModel.bedtimeReminder.collectAsStateWithLifecycle()
+    val morningReminder by viewModel.morningReminder.collectAsStateWithLifecycle()
+    val nextBedtimeLabel by viewModel.nextBedtimeReminderLabel.collectAsStateWithLifecycle()
+    val nextMorningLabel by viewModel.nextMorningReminderLabel.collectAsStateWithLifecycle()
+    val aiConfig by viewModel.aiConfig.collectAsStateWithLifecycle()
+    val aiLoading by viewModel.aiLoading.collectAsStateWithLifecycle()
+    val aiTestStatus by viewModel.aiTestStatus.collectAsStateWithLifecycle()
+    val whiteNoiseState by viewModel.whiteNoiseState.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
+    val glass = LocalGlassColors.current
     var currentTab by remember { mutableIntStateOf(0) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            viewModel.postMessage("已获取通知权限，睡前定时提醒可正常推送")
+            viewModel.postMessage("已获取通知权限，睡前与早晨打卡提醒可正常推送")
         } else {
             viewModel.postMessage("通知权限被拒绝，请在系统设置中为「小星眠」开启通知")
         }
@@ -96,9 +125,7 @@ fun SleepApp(viewModel: SleepViewModel) {
                 val text = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
                     it.readText()
                 }
-                if (text != null) {
-                    viewModel.importCsvContent(text)
-                }
+                if (text != null) viewModel.importCsvContent(text)
             } catch (e: Exception) {
                 Toast.makeText(context, "读取 CSV 失败：${e.message}", Toast.LENGTH_LONG).show()
             }
@@ -112,114 +139,239 @@ fun SleepApp(viewModel: SleepViewModel) {
         }
     }
 
+    // 5 栏直达底部导航
     val tabs = remember {
         listOf(
-            NavTab("每日记录", Icons.Default.EditCalendar),
-            NavTab("曲线分析", Icons.Default.ShowChart),
-            NavTab("历史档案", Icons.Default.History),
-            NavTab("提醒小组件", Icons.Default.Notifications)
+            NavTabSpec("每日记录", CartoonIconKind.NAV_RECORD),
+            NavTabSpec("曲线分析", CartoonIconKind.NAV_CHART),
+            NavTabSpec("AI分析", CartoonIconKind.NAV_AI),
+            NavTabSpec("历史档案", CartoonIconKind.NAV_HISTORY),
+            NavTabSpec("我的", CartoonIconKind.NAV_PROFILE)
         )
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = when (currentTab) {
-                            0 -> "小星眠 · 宝宝睡眠记录"
-                            1 -> "睡眠曲线与最佳时间推算"
-                            2 -> "历史睡眠档案"
-                            else -> "睡前提醒与桌面小组件"
-                        },
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                )
-            )
-        },
-        bottomBar = {
-            NavigationBar {
-                tabs.forEachIndexed { index, tab ->
-                    NavigationBarItem(
-                        selected = currentTab == index,
-                        onClick = { currentTab = index },
-                        icon = { Icon(tab.icon, contentDescription = tab.title) },
-                        label = { Text(tab.title) }
-                    )
-                }
-            }
-        },
-        snackbarHost = { SnackbarHost(snackbarHostState) }
-    ) { innerPadding ->
-        Box(modifier = Modifier.padding(innerPadding)) {
-            when (currentTab) {
-                0 -> RecordScreen(
-                    editorState = editorState,
-                    analysis = analysis,
-                    pendingRecentRecord = pendingRecentRecord,
-                    nextReminderLabel = if (reminderSettings.enabled) nextReminderLabel else null,
-                    onSelectDate = viewModel::selectDate,
-                    onUpdateBedtime = viewModel::updateBedtime,
-                    onUpdateSleepTime = viewModel::updateSleepTime,
-                    onUpdateWakeUpTime = viewModel::updateWakeUpTime,
-                    onUpdateWakeUpStatus = viewModel::updateWakeUpStatus,
-                    onUpdateNote = viewModel::updateNote,
-                    onSave = viewModel::saveCurrentRecord,
-                    onQuickUpdateMorningStatus = viewModel::quickUpdateMorningStatus,
-                    onOpenReminderSettings = { currentTab = 3 }
-                )
-                1 -> TrendAnalysisScreen(
-                    records = allRecords,
-                    chartRange = chartRange,
-                    analysis = analysis,
-                    onRangeChange = viewModel::setChartRange
-                )
-                2 -> HistoryScreen(
-                    records = allRecords,
-                    onEditRecord = { date ->
-                        viewModel.selectDate(date)
-                        currentTab = 0
-                    },
-                    onQuickUpdateStatus = viewModel::quickUpdateMorningStatus,
-                    onDeleteRecord = viewModel::deleteRecord,
-                    onExportCsv = {
-                        val fileName = "宝宝睡眠记录_${TimeUtils.formatDate(LocalDate.now())}.csv"
-                        csvExportLauncher.launch(fileName)
-                    },
-                    onImportCsv = {
-                        csvImportLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*"))
-                    },
-                    onClearAllData = viewModel::clearAllData
-                )
-                3 -> ReminderSettingsScreen(
-                    settings = reminderSettings,
-                    analysis = analysis,
-                    nextReminderLabel = nextReminderLabel,
-                    onToggleEnabled = { enabled ->
-                        viewModel.updateReminderSettings { it.copy(enabled = enabled) }
-                    },
-                    onToggleFollowRecommended = { follow ->
-                        viewModel.updateReminderSettings { it.copy(followRecommended = follow) }
-                    },
-                    onSelectLeadMinutes = { mins ->
-                        viewModel.updateReminderSettings { it.copy(leadMinutes = mins) }
-                    },
-                    onUpdateCustomTime = { h, m ->
-                        viewModel.updateReminderSettings { it.copy(customHour = h, customMinute = m) }
-                    },
-                    onRequestNotificationPermission = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        } else {
-                            viewModel.postMessage("当前系统版本无需单独弹窗授权，请确认系统通知开关已打开")
+    CartoonGlassBackground {
+        Scaffold(
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (activeBaby != null) {
+                                BabyAvatarBadge(avatar = activeBaby!!.avatar, size = 34.dp)
+                                Spacer(Modifier.width(10.dp))
+                            }
+                            Column {
+                                Text(
+                                    text = when (currentTab) {
+                                        0 -> "小星眠 · ${activeBaby?.name ?: "宝宝"}"
+                                        1 -> "睡眠曲线与基准分析"
+                                        2 -> "AI 智能睡眠顾问"
+                                        3 -> "历史睡眠档案"
+                                        else -> "我的与家庭管理"
+                                    },
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 18.sp,
+                                    color = glass.textPrimary
+                                )
+                                if (currentTab == 0 && activeBaby != null) {
+                                    Text(
+                                        text = "${activeBaby!!.gender} · ${activeBaby!!.formatAgeLabel()}",
+                                        fontSize = 11.sp,
+                                        color = glass.textSecondary
+                                    )
+                                }
+                            }
                         }
                     },
-                    onSendTestNotification = viewModel::sendTestNotification,
-                    onMessage = viewModel::postMessage
+                    actions = {
+                        if (allBabies.size > 1 && currentTab != 4) {
+                            Surface(
+                                onClick = { currentTab = 4 },
+                                shape = RoundedCornerShape(16.dp),
+                                color = glass.chipSurface,
+                                modifier = Modifier.padding(end = 12.dp)
+                            ) {
+                                Text(
+                                    text = "切换宝宝",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent
+                    )
                 )
+            },
+            bottomBar = {
+                // 毛玻璃悬浮 5 栏导航条
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(26.dp))
+                            .background(glass.navBarFill)
+                            .border(1.dp, glass.glassBorder, RoundedCornerShape(26.dp))
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceAround,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        tabs.forEachIndexed { index, tab ->
+                            val selected = currentTab == index
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(
+                                        if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                        else Color.Transparent
+                                    )
+                                    .clickable { currentTab = index }
+                                    .padding(vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                CartoonIcon(
+                                    kind = tab.icon,
+                                    size = 24.dp,
+                                    selected = selected
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = tab.title,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else glass.textSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            snackbarHost = { SnackbarHost(snackbarHostState) }
+        ) { innerPadding ->
+            Box(modifier = Modifier.padding(innerPadding)) {
+                when (currentTab) {
+                    0 -> RecordScreen(
+                        activeBaby = activeBaby,
+                        editorState = editorState,
+                        analysis = analysis,
+                        pendingRecentRecord = pendingRecentRecord,
+                        nextBedtimeReminderLabel = if (bedtimeReminder.enabled) nextBedtimeLabel else null,
+                        ritualSteps = ritualSteps,
+                        whiteNoiseState = whiteNoiseState,
+                        onSelectDate = viewModel::selectDate,
+                        onUpdateBedtime = viewModel::updateBedtime,
+                        onUpdateSleepTime = viewModel::updateSleepTime,
+                        onUpdateWakeUpTime = viewModel::updateWakeUpTime,
+                        onUpdateWakeUpStatus = viewModel::updateWakeUpStatus,
+                        onAddNap = viewModel::addNap,
+                        onRemoveNap = viewModel::removeNap,
+                        onAddNightWaking = viewModel::addNightWaking,
+                        onRemoveNightWaking = viewModel::removeNightWaking,
+                        onToggleTag = viewModel::toggleBedtimeTag,
+                        onToggleRitual = viewModel::toggleRitualStep,
+                        onToggleWhiteNoise = viewModel::toggleWhiteNoise,
+                        onSelectWhiteNoiseType = viewModel::selectWhiteNoiseType,
+                        onSelectWhiteNoiseDuration = viewModel::selectWhiteNoiseDuration,
+                        onUpdateNote = viewModel::updateNote,
+                        onSave = viewModel::saveCurrentRecord,
+                        onQuickUpdateMorningStatus = viewModel::quickUpdateMorningStatus,
+                        onGoToProfile = { currentTab = 4 }
+                    )
+                    1 -> TrendAnalysisScreen(
+                        activeBaby = activeBaby,
+                        records = allRecords,
+                        chartRange = chartRange,
+                        analysis = analysis,
+                        onRangeChange = viewModel::setChartRange,
+                        onShareWeeklyReport = {
+                            viewModel.exportWeeklyReportImage { res ->
+                                res.shareUri?.let { uri ->
+                                    SleepReportShareGenerator.launchShareSheet(
+                                        context,
+                                        uri,
+                                        activeBaby?.name ?: "宝宝"
+                                    )
+                                }
+                            }
+                        }
+                    )
+                    2 -> AiAnalysisScreen(
+                        activeBaby = activeBaby,
+                        aiConfig = aiConfig,
+                        recordsCount = allRecords.size,
+                        reports = aiReports,
+                        isLoading = aiLoading,
+                        onGenerateReport = viewModel::generateAiReport,
+                        onDeleteReport = viewModel::deleteAiReport,
+                        onGoToAiConfig = { currentTab = 4 }
+                    )
+                    3 -> HistoryScreen(
+                        babyName = activeBaby?.name ?: "宝宝",
+                        records = allRecords,
+                        onEditRecord = { date ->
+                            viewModel.selectDate(date)
+                            currentTab = 0
+                        },
+                        onQuickUpdateStatus = viewModel::quickUpdateMorningStatus,
+                        onDeleteRecord = viewModel::deleteRecord,
+                        onExportCsv = {
+                            val name = activeBaby?.name ?: "宝宝"
+                            val fileName = "小星眠_${name}_${TimeUtils.formatDate(LocalDate.now())}.csv"
+                            csvExportLauncher.launch(fileName)
+                        },
+                        onImportCsv = {
+                            csvImportLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*"))
+                        },
+                        onClearAllData = viewModel::clearAllRecordsForCurrentBaby
+                    )
+                    4 -> ProfileScreen(
+                        babies = allBabies,
+                        activeBaby = activeBaby,
+                        themeMode = themeMode,
+                        aiConfig = aiConfig,
+                        aiLoading = aiLoading,
+                        aiTestStatus = aiTestStatus,
+                        bedtimeReminder = bedtimeReminder,
+                        morningReminder = morningReminder,
+                        nextBedtimeLabel = nextBedtimeLabel,
+                        nextMorningLabel = nextMorningLabel,
+                        analysis = analysis,
+                        ritualSteps = ritualSteps,
+                        onSwitchBaby = viewModel::switchBaby,
+                        onAddBaby = viewModel::addBaby,
+                        onUpdateBaby = viewModel::updateBaby,
+                        onDeleteBaby = viewModel::deleteBaby,
+                        onChangeThemeMode = viewModel::setThemeMode,
+                        onApplyAiPreset = viewModel::applyAiPreset,
+                        onSaveAiConfig = viewModel::saveAiConfig,
+                        onTestAiConnection = viewModel::testAiConnection,
+                        onUpdateBedtimeReminder = viewModel::updateBedtimeReminder,
+                        onUpdateMorningReminder = viewModel::updateMorningReminder,
+                        onRequestNotificationPermission = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                viewModel.postMessage("请确认系统通知开关已打开")
+                            }
+                        },
+                        onTestBedtimeNotif = viewModel::sendTestBedtimeNotification,
+                        onTestMorningNotif = viewModel::sendTestMorningNotification,
+                        onUpdateRitualSteps = viewModel::updateRitualSteps,
+                        onMessage = viewModel::postMessage
+                    )
+                }
             }
         }
     }

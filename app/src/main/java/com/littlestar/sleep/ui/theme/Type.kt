@@ -7,7 +7,7 @@ import androidx.compose.ui.unit.sp
 
 val AppTypography = Typography(
     headlineMedium = TextStyle(
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.ExtraBold,
         fontSize = 24.sp,
         lineHeight = 32.sp
     ),
@@ -17,9 +17,9 @@ val AppTypography = Typography(
         lineHeight = 28.sp
     ),
     titleMedium = TextStyle(
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 16.sp,
-        lineHeight = 24.sp
+        lineHeight = 23.sp
     ),
     bodyLarge = TextStyle(
         fontWeight = FontWeight.Normal,

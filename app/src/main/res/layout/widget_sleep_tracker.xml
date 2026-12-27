@@ -7,7 +7,6 @@
     android:orientation="vertical"
     android:padding="14dp">
 
-    <!-- 顶部标题与推算时间胶囊 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -19,9 +18,11 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
             android:text="小星眠"
             android:textColor="#FFFFFF"
-            android:textSize="15sp"
+            android:textSize="14sp"
             android:textStyle="bold" />
 
         <TextView
@@ -34,12 +35,11 @@
             android:paddingRight="9dp"
             android:paddingBottom="3dp"
             android:text="满3天自动推算"
-            android:textColor="#FFF3C4"
+            android:textColor="#FFF8DC"
             android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- 今晚状态行 -->
     <TextView
         android:id="@+id/widget_today_status"
         android:layout_width="match_parent"
@@ -50,11 +50,10 @@
         android:ellipsize="end"
         android:gravity="center_vertical"
         android:maxLines="2"
-        android:text="今晚尚未记录，点击下方按钮一键打卡"
-        android:textColor="#E8EAF6"
+        android:text="今晚尚未记录，点下方按钮一键打卡"
+        android:textColor="#F0F2FF"
         android:textSize="12sp" />
 
-    <!-- 底部一键打卡双按钮 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -69,7 +68,7 @@
             android:background="@drawable/widget_btn_bed_bg"
             android:gravity="center"
             android:text="现在上床"
-            android:textColor="#1E2235"
+            android:textColor="#2A2344"
             android:textSize="13sp"
             android:textStyle="bold" />
 

@@ -4,6 +4,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.littlestar.sleep.ui.SleepApp
 import com.littlestar.sleep.ui.SleepViewModel
@@ -15,10 +17,11 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val app = application as SleepApplication
         setContent {
-            LittleStarSleepTheme {
-                val vm: SleepViewModel = viewModel(
-                    factory = SleepViewModel.Factory(app.applicationContext, app.repository)
-                )
+            val vm: SleepViewModel = viewModel(
+                factory = SleepViewModel.Factory(app.applicationContext, app.repository)
+            )
+            val themeMode by vm.themeMode.collectAsStateWithLifecycle()
+            LittleStarSleepTheme(themeMode = themeMode) {
                 SleepApp(viewModel = vm)
             }
         }

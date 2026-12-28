@@ -23,14 +23,6 @@ jobs:
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
           $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Restore Fixed Debug Keystore
-        run: |
-          mkdir -p "$HOME/.android"
-          if [ -f "signing/debug.keystore" ]; then
-            cp "signing/debug.keystore" "$HOME/.android/debug.keystore"
-            echo "已加载固定签名文件，本次 APK 可直接覆盖安装"
-          fi
-
       - name: Setup Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -42,19 +34,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug --stacktrace
 
-      - name: Export Keystore Once If Missing
-        if: hashFiles('signing/debug.keystore') == ''
-        run: cp "$HOME/.android/debug.keystore" ./debug.keystore
-
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: LittleStarSleep-v2.2-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
-
-      - name: Upload Fixed Keystore (首次下载并传回仓库)
-        if: hashFiles('signing/debug.keystore') == ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: fixed-debug-keystore
-          path: debug.keystore

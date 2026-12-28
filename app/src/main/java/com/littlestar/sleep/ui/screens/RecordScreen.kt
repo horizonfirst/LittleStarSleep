@@ -39,11 +39,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -56,15 +59,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.littlestar.sleep.data.BabyProfile
+import com.littlestar.sleep.data.NapEntry
+import com.littlestar.sleep.data.OngoingNapSession
 import com.littlestar.sleep.data.SleepExtrasCodec
 import com.littlestar.sleep.data.SleepRecord
+import com.littlestar.sleep.data.SoothingSession
 import com.littlestar.sleep.data.WakeUpStatus
 import com.littlestar.sleep.domain.OptimalSleepAnalysis
 import com.littlestar.sleep.domain.SleepBenchmark
 import com.littlestar.sleep.domain.TimeUtils
+import com.littlestar.sleep.domain.WhiteNoiseState
 import com.littlestar.sleep.domain.WhiteNoiseType
 import com.littlestar.sleep.ui.RecordEditorState
-import com.littlestar.sleep.ui.WhiteNoiseUiState
 import com.littlestar.sleep.ui.components.CartoonIcon
 import com.littlestar.sleep.ui.components.CartoonIconKind
 import com.littlestar.sleep.ui.components.GlassCard
@@ -75,6 +81,7 @@ import com.littlestar.sleep.ui.theme.StatusHeavy
 import com.littlestar.sleep.ui.theme.StatusMild
 import com.littlestar.sleep.ui.theme.StatusPending
 import com.littlestar.sleep.ui.theme.StatusRefreshed
+import kotlinx.coroutines.delay
 import java.time.LocalDate
 
 private enum class RecordWheelDialog {
@@ -85,16 +92,26 @@ private enum class RecordWheelDialog {
 fun RecordScreen(
     activeBaby: BabyProfile?,
     editorState: RecordEditorState,
+    lastAutoSaveLabel: String?,
+    soothingSession: SoothingSession?,
+    ongoingNapSession: OngoingNapSession?,
+    lastKnownNap: NapEntry?,
     analysis: OptimalSleepAnalysis,
     pendingRecentRecord: SleepRecord?,
     nextBedtimeReminderLabel: String?,
     ritualSteps: List<String>,
-    whiteNoiseState: WhiteNoiseUiState,
+    whiteNoiseState: WhiteNoiseState,
     onSelectDate: (LocalDate) -> Unit,
+    onQuickBedtimeNow: () -> Unit,
+    onQuickSleepNow: () -> Unit,
+    onDismissSoothing: () -> Unit,
+    onQuickWakeNow: () -> Unit,
     onUpdateBedtime: (Int) -> Unit,
     onUpdateSleepTime: (Int) -> Unit,
     onUpdateWakeUpTime: (Int?) -> Unit,
     onUpdateWakeUpStatus: (WakeUpStatus) -> Unit,
+    onToggleExcludeSpecial: (Boolean) -> Unit,
+    onToggleOngoingNap: () -> Unit,
     onAddNap: (Int, Int) -> Unit,
     onRemoveNap: (Int) -> Unit,
     onAddNightWaking: (Int, String) -> Unit,
@@ -107,14 +124,14 @@ fun RecordScreen(
     onUpdateNote: (String) -> Unit,
     onSave: () -> Unit,
     onQuickUpdateMorningStatus: (SleepRecord, WakeUpStatus) -> Unit,
-    onGoToProfile: () -> Unit
+    onOpenReminders: () -> Unit
 ) {
     val glass = LocalGlassColors.current
     val today = remember { LocalDate.now() }
     val latency = (editorState.sleepTimeMinutes - editorState.bedtimeMinutes).coerceAtLeast(0)
 
     var activeDialog by remember { mutableStateOf(RecordWheelDialog.NONE) }
-    var tempNapStart by remember { mutableIntStateOf(13 * 60) }
+    var tempNapStart by remember { mutableIntStateOf(12 * 60 + 30) }
     var tempNapEnd by remember { mutableIntStateOf(14 * 60 + 30) }
     var showAddNapSheet by remember { mutableStateOf(false) }
 
@@ -130,6 +147,9 @@ fun RecordScreen(
         SleepBenchmark.computeWakeWindowSuggestion(lastNapEnd, activeBaby?.ageInMonths())
     }
 
+    val isSoothingThisBaby = soothingSession != null && soothingSession.babyId == (activeBaby?.id ?: soothingSession.babyId)
+    val isNapOngoingThisBaby = ongoingNapSession != null && ongoingNapSession.babyId == (activeBaby?.id ?: ongoingNapSession.babyId)
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -137,12 +157,26 @@ fun RecordScreen(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // 1. 正在哄睡中实时计时条（点「现在上床」后自动出现，带一键「刚睡着」和「白噪音」）
+        if (isSoothingThisBaby && soothingSession != null) {
+            SoothingLiveBanner(
+                startMillis = soothingSession.startMillis,
+                whiteNoisePlaying = whiteNoiseState.isPlaying,
+                onMarkAsleep = onQuickSleepNow,
+                onToggleWhiteNoise = onToggleWhiteNoise,
+                onDismiss = onDismissSoothing
+            )
+        }
+
+        // 2. 顶部推荐作息横幅
         RecommendationHeroBanner(
             analysis = analysis,
             nextReminderLabel = nextBedtimeReminderLabel,
-            onGoToProfile = onGoToProfile
+            isUltraDark = glass.isUltraDark,
+            onOpenReminders = onOpenReminders
         )
 
+        // 3. 昨晚待补填起床状态卡片
         if (pendingRecentRecord != null) {
             PendingMorningPromptCard(
                 record = pendingRecentRecord,
@@ -150,6 +184,7 @@ fun RecordScreen(
             )
         }
 
+        // 4. 午睡后清醒窗口智能提醒
         if (wakeWindowHint != null) {
             GlassCard(contentPadding = 14.dp) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -174,6 +209,7 @@ fun RecordScreen(
             }
         }
 
+        // 5. 日期切换条 + 自动保存状态徽章
         GlassCard(contentPadding = 10.dp) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -191,12 +227,13 @@ fun RecordScreen(
                     )
                     Text(
                         text = when {
-                            editorState.selectedDate == today -> "今晚记录"
-                            editorState.selectedDate == today.minusDays(1) -> "昨晚记录（可补填今早状态）"
-                            else -> "历史日期"
-                        } + if (editorState.isExistingRecord) " · 已存档" else " · 新记录",
+                            lastAutoSaveLabel != null -> lastAutoSaveLabel
+                            editorState.selectedDate == today -> "今晚记录 · 修改即自动保存"
+                            editorState.selectedDate == today.minusDays(1) -> "昨晚记录 · 可补填今早状态"
+                            else -> "历史日期" + if (editorState.isExistingRecord) " · 已存档" else " · 新记录"
+                        },
                         style = MaterialTheme.typography.labelMedium,
-                        color = glass.textSecondary
+                        color = if (lastAutoSaveLabel != null) StatusRefreshed else glass.textSecondary
                     )
                 }
                 IconButton(
@@ -208,13 +245,24 @@ fun RecordScreen(
             }
         }
 
-        // 晚间上床与入睡时间
+        // 6. 晚间睡眠时间（点击一键即自动保存）
         GlassCard {
-            Text(
-                text = "晚间睡眠时间（点击拨码微调）",
-                style = MaterialTheme.typography.titleMedium,
-                color = glass.textPrimary
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("晚间睡眠时间（拨码微调）", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                Surface(shape = RoundedCornerShape(10.dp), color = glass.refreshedBg) {
+                    Text(
+                        text = "自动保存",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = StatusRefreshed,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+            }
             Spacer(Modifier.height(10.dp))
 
             CartoonTimeRow(
@@ -223,7 +271,7 @@ fun RecordScreen(
                 timeText = TimeUtils.formatOffsetMinutes(editorState.bedtimeMinutes),
                 quickText = "现在上床",
                 onPick = { activeDialog = RecordWheelDialog.BEDTIME },
-                onQuickNow = { onUpdateBedtime(TimeUtils.currentNightOffsetMinutes()) }
+                onQuickNow = onQuickBedtimeNow
             )
             Spacer(Modifier.height(8.dp))
             CartoonTimeRow(
@@ -232,7 +280,7 @@ fun RecordScreen(
                 timeText = TimeUtils.formatOffsetMinutes(editorState.sleepTimeMinutes),
                 quickText = "刚睡着",
                 onPick = { activeDialog = RecordWheelDialog.SLEEP_TIME },
-                onQuickNow = { onUpdateSleepTime(TimeUtils.currentNightOffsetMinutes()) }
+                onQuickNow = onQuickSleepNow
             )
             Spacer(Modifier.height(10.dp))
             Surface(
@@ -256,7 +304,7 @@ fun RecordScreen(
             }
         }
 
-        // 白天小睡 / 午睡记录
+        // 7. 白天小睡 / 午睡（一键开始/睡醒 + 1 秒快捷复用 + 自定义拨码）
         GlassCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -270,23 +318,63 @@ fun RecordScreen(
                         Text("白天小睡 / 午睡", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
                         val napSum = editorState.naps.sumOf { it.durationMinutes }
                         Text(
-                            text = if (editorState.naps.isEmpty()) "最多记录 3 次小睡，自动算清醒窗口"
-                            else "共 ${editorState.naps.size} 次 · 累计 ${TimeUtils.formatDuration(napSum)}",
+                            text = when {
+                                isNapOngoingThisBaby && ongoingNapSession != null ->
+                                    "正在小睡中（${TimeUtils.formatDayMinutes(ongoingNapSession.startDayMinutes)} 开始）"
+                                editorState.naps.isEmpty() -> "一键打卡、复用上次，或手动拨码"
+                                else -> "共 ${editorState.naps.size} 次 · 累计 ${TimeUtils.formatDuration(napSum)}"
+                            },
                             fontSize = 12.sp,
-                            color = glass.textSecondary
+                            color = if (isNapOngoingThisBaby) MaterialTheme.colorScheme.primary else glass.textSecondary
                         )
                     }
                 }
                 Spacer(Modifier.width(8.dp))
                 FilledTonalButton(
-                    onClick = { showAddNapSheet = true },
-                    enabled = editorState.naps.size < 3,
+                    onClick = onToggleOngoingNap,
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Text("添加", fontSize = 12.sp, maxLines = 1)
+                    Text(
+                        text = if (isNapOngoingThisBaby) "刚睡醒" else "开始小睡",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            // 1 秒快捷填充行（2 等宽按钮，零滑动）
+            if (editorState.naps.size < 3) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val quickPresetNap = lastKnownNap ?: NapEntry(12 * 60 + 30, 14 * 60 + 30)
+                    val presetLabel = if (lastKnownNap != null) {
+                        "复用上次 ${quickPresetNap.formatRange()}"
+                    } else {
+                        "常规午睡 12:30-14:30"
+                    }
+                    OutlinedButton(
+                        onClick = { onAddNap(quickPresetNap.startMinutes, quickPresetNap.endMinutes) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                    ) {
+                        Text(presetLabel, fontSize = 11.sp, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { showAddNapSheet = true },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(2.dp))
+                        Text("拨码自选时段", fontSize = 11.sp, maxLines = 1)
+                    }
                 }
             }
 
@@ -310,10 +398,7 @@ fun RecordScreen(
                                     fontWeight = FontWeight.SemiBold,
                                     color = glass.textPrimary
                                 )
-                                IconButton(
-                                    onClick = { onRemoveNap(idx) },
-                                    modifier = Modifier.size(26.dp)
-                                ) {
+                                IconButton(onClick = { onRemoveNap(idx) }, modifier = Modifier.size(26.dp)) {
                                     Icon(Icons.Default.Close, contentDescription = "删除", tint = glass.textSecondary, modifier = Modifier.size(16.dp))
                                 }
                             }
@@ -323,17 +408,14 @@ fun RecordScreen(
             }
         }
 
-        // 睡前影响因子快捷标签（规整 4×2 等宽网格，对齐齐整，无参差换行）
+        // 8. 睡前影响因子快捷标签（4×2 对称网格）
         GlassCard {
             Text("睡前影响因子（多选，助力 AI 归因）", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
             Spacer(Modifier.height(10.dp))
             val tagRows = remember { SleepExtrasCodec.DEFAULT_BEDTIME_TAGS.chunked(2) }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 tagRows.forEach { rowTags ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         rowTags.forEach { tag ->
                             GlassSelectTile(
                                 title = tag,
@@ -348,7 +430,7 @@ fun RecordScreen(
             }
         }
 
-        // 次日早上起床状态
+        // 9. 次日早上起床状态
         GlassCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -366,7 +448,7 @@ fun RecordScreen(
                 timeText = editorState.wakeUpTimeMinutes?.let { TimeUtils.formatOffsetMinutes(it) } ?: "未填写",
                 quickText = "刚起床",
                 onPick = { activeDialog = RecordWheelDialog.WAKE_TIME },
-                onQuickNow = { onUpdateWakeUpTime(TimeUtils.currentMorningOffsetMinutes()) }
+                onQuickNow = onQuickWakeNow
             )
             Spacer(Modifier.height(10.dp))
 
@@ -386,7 +468,27 @@ fun RecordScreen(
             }
         }
 
-        // 可折叠：夜醒记录
+        // 10. 特殊日开关（生病/出游等排除最佳作息推算，防算法拉偏）
+        GlassCard(contentPadding = 14.dp) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("标记为「特殊日」（不参与推算）", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = glass.textPrimary)
+                    Spacer(Modifier.height(2.dp))
+                    Text("发烧生病、出游或节假日聚餐可开启，保留记录但不拉偏算法", fontSize = 12.sp, color = glass.textSecondary)
+                }
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    checked = editorState.excludeFromAnalysis,
+                    onCheckedChange = onToggleExcludeSpecial
+                )
+            }
+        }
+
+        // 11. 可折叠：夜醒记录
         GlassCard {
             Row(
                 modifier = Modifier
@@ -396,11 +498,7 @@ fun RecordScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "夜醒记录（${editorState.nightWakings.size} 次）",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = glass.textPrimary
-                    )
+                    Text("夜醒记录（${editorState.nightWakings.size} 次）", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
                     Text("可选展开，追踪夜间睡眠连续性", fontSize = 12.sp, color = glass.textSecondary)
                 }
                 Icon(
@@ -416,9 +514,7 @@ fun RecordScreen(
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = glass.chipSurface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 6.dp)
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -444,7 +540,7 @@ fun RecordScreen(
             }
         }
 
-        // 可折叠：睡前仪式打卡 + 离线白噪音（规整等宽网格）
+        // 12. 可折叠：睡前仪式 + 锁屏不断音白噪音
         GlassCard {
             Row(
                 modifier = Modifier
@@ -456,7 +552,7 @@ fun RecordScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     val doneCount = editorState.completedRituals.count { it in ritualSteps }
                     Text(
-                        text = "睡前仪式 & 离线白噪音（已完成 $doneCount/${ritualSteps.size}）",
+                        text = "睡前仪式 & 锁屏白噪音（$doneCount/${ritualSteps.size}）",
                         style = MaterialTheme.typography.titleMedium,
                         color = glass.textPrimary
                     )
@@ -464,8 +560,8 @@ fun RecordScreen(
                         text = if (whiteNoiseState.isPlaying) {
                             val m = whiteNoiseState.remainingSeconds / 60
                             val s = whiteNoiseState.remainingSeconds % 60
-                            "正在播放 ${whiteNoiseState.type.label}（剩余 ${String.format("%02d:%02d", m, s)}）"
-                        } else "建立稳定睡前流程与轻柔安抚声",
+                            "前台播放中：${whiteNoiseState.type.label}（剩余 ${String.format("%02d:%02d", m, s)}）"
+                        } else "支持锁屏后台持续播放，通知栏直接暂停或加时",
                         fontSize = 12.sp,
                         color = if (whiteNoiseState.isPlaying) MaterialTheme.colorScheme.primary else glass.textSecondary
                     )
@@ -494,19 +590,10 @@ fun RecordScreen(
                 }
 
                 Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "离线安抚白噪音（实时合成，定时渐弱停止）",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = glass.textPrimary
-                )
+                Text("离线安抚白噪音（锁屏不断音 · 定时渐弱）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = glass.textPrimary)
                 Spacer(Modifier.height(8.dp))
 
-                // 3 等宽声景选项
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val noiseTitles = mapOf(
                         WhiteNoiseType.PINK to "粉红噪音",
                         WhiteNoiseType.RAIN to "窗外细雨",
@@ -522,18 +609,10 @@ fun RecordScreen(
                     }
                 }
                 Spacer(Modifier.height(4.dp))
-                Text(
-                    text = whiteNoiseState.type.desc,
-                    fontSize = 11.sp,
-                    color = glass.textSecondary
-                )
+                Text(whiteNoiseState.type.desc, fontSize = 11.sp, color = glass.textSecondary)
 
                 Spacer(Modifier.height(8.dp))
-                // 3 等宽定时时长选项
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(15, 30, 45).forEach { mins ->
                         GlassSelectTile(
                             title = "定时 ${mins} 分钟",
@@ -547,9 +626,7 @@ fun RecordScreen(
                 Spacer(Modifier.height(10.dp))
                 Button(
                     onClick = onToggleWhiteNoise,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp),
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
                     Icon(
@@ -559,7 +636,7 @@ fun RecordScreen(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (whiteNoiseState.isPlaying) "停止播放白噪音" else "开始播放白噪音",
+                        text = if (whiteNoiseState.isPlaying) "停止播放白噪音" else "锁屏后台播放白噪音",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -567,12 +644,12 @@ fun RecordScreen(
             }
         }
 
-        // 备注
+        // 13. 备注（自动防抖保存）
         GlassCard(contentPadding = 12.dp) {
             OutlinedTextField(
                 value = editorState.note,
                 onValueChange = onUpdateNote,
-                label = { Text("睡前/起床备注（可选）") },
+                label = { Text("睡前/起床备注（输入自动保存）") },
                 placeholder = { Text("如：今天去了游乐场、换了新枕头、睡前喝奶等") },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
@@ -580,19 +657,17 @@ fun RecordScreen(
             )
         }
 
-        // 保存按钮
+        // 14. 显式手动确认按钮（安心兜底）
         Button(
             onClick = onSave,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp),
-            shape = RoundedCornerShape(18.dp)
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            shape = RoundedCornerShape(16.dp)
         ) {
             Icon(Icons.Default.Check, contentDescription = null)
             Spacer(Modifier.width(8.dp))
             Text(
-                text = if (editorState.isExistingRecord) "更新当日睡眠记录" else "保存当日睡眠记录",
-                fontSize = 16.sp,
+                text = if (editorState.isExistingRecord) "确认保存当日记录" else "保存当日睡眠记录",
+                fontSize = 15.sp,
                 fontWeight = FontWeight.Bold
             )
         }
@@ -652,7 +727,7 @@ fun RecordScreen(
     if (showAddNapSheet) {
         AlertDialog(
             onDismissRequest = { showAddNapSheet = false },
-            title = { Text("添加白天小睡 / 午睡") },
+            title = { Text("拨码添加白天小睡") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Surface(
@@ -730,10 +805,7 @@ fun RecordScreen(
                     val reasonRows = remember { SleepExtrasCodec.DEFAULT_WAKING_REASONS.chunked(2) }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         reasonRows.forEach { rowReasons ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 rowReasons.forEach { reason ->
                                     GlassSelectTile(
                                         title = reason,
@@ -762,20 +834,93 @@ fun RecordScreen(
 }
 
 @Composable
+private fun SoothingLiveBanner(
+    startMillis: Long,
+    whiteNoisePlaying: Boolean,
+    onMarkAsleep: () -> Unit,
+    onToggleWhiteNoise: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var elapsedSec by remember(startMillis) {
+        mutableLongStateOf(((System.currentTimeMillis() - startMillis) / 1000L).coerceAtLeast(0L))
+    }
+    LaunchedEffect(startMillis) {
+        while (true) {
+            elapsedSec = ((System.currentTimeMillis() - startMillis) / 1000L).coerceAtLeast(0L)
+            delay(1000L)
+        }
+    }
+
+    val mins = elapsedSec / 60
+    val secs = elapsedSec % 60
+    val glass = LocalGlassColors.current
+
+    GlassCard(contentPadding = 14.dp) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                CartoonIcon(CartoonIconKind.SLEEP_MOON, size = 28.dp)
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text(
+                        text = "正在哄睡中 · 已陪睡 ${mins}分${String.format("%02d", secs)}秒",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text("宝宝睡着后点下方「刚睡着」自动记录耗时", fontSize = 11.sp, color = glass.textSecondary)
+                }
+            }
+            IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                Icon(Icons.Default.Close, contentDescription = "关闭计时", tint = glass.textSecondary, modifier = Modifier.size(16.dp))
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = onMarkAsleep,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+            ) {
+                Text("刚睡着（结束计时）", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+            FilledTonalButton(
+                onClick = onToggleWhiteNoise,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = if (whiteNoisePlaying) "停止白噪音" else "播放白噪音",
+                    fontSize = 12.sp,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun RecommendationHeroBanner(
     analysis: OptimalSleepAnalysis,
     nextReminderLabel: String?,
-    onGoToProfile: () -> Unit
+    isUltraDark: Boolean,
+    onOpenReminders: () -> Unit
 ) {
+    val gradientColors = if (isUltraDark) {
+        listOf(Color(0xFF1A1E3D), Color(0xFF231D47))
+    } else {
+        listOf(Color(0xFF4F46E5), Color(0xFF7C3AED), Color(0xFFEC4899))
+    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(24.dp))
-            .background(
-                brush = Brush.linearGradient(
-                    colors = listOf(Color(0xFF4F46E5), Color(0xFF7C3AED), Color(0xFFEC4899))
-                )
-            )
+            .background(brush = Brush.linearGradient(colors = gradientColors))
             .padding(18.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -785,8 +930,8 @@ private fun RecommendationHeroBanner(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("智能推算最佳作息", color = Color(0xFFE0E7FF), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Surface(shape = RoundedCornerShape(20.dp), color = Color.White.copy(alpha = 0.2f)) {
+                    Text("智能推算最佳作息", color = Color(0xFFD5DCFF), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Surface(shape = RoundedCornerShape(20.dp), color = Color.White.copy(alpha = 0.16f)) {
                         Text(
                             text = "${analysis.confidence.label} · ${analysis.evaluatedRecords}天有效",
                             color = Color.White,
@@ -797,19 +942,19 @@ private fun RecommendationHeroBanner(
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("建议上床", color = Color(0xFFE0E7FF), fontSize = 12.sp)
+                        Text("建议上床", color = Color(0xFFD5DCFF), fontSize = 12.sp)
                         Text(
                             text = TimeUtils.formatOffsetMinutes(analysis.recommendedBedtimeMinutes),
-                            color = Color(0xFFFFE082),
+                            color = if (isUltraDark) Color(0xFFD9B86C) else Color(0xFFFFE082),
                             fontSize = 28.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("最佳入睡", color = Color(0xFFE0E7FF), fontSize = 12.sp)
+                        Text("最佳入睡", color = Color(0xFFD5DCFF), fontSize = 12.sp)
                         Text(
                             text = TimeUtils.formatOffsetMinutes(analysis.recommendedSleepTimeMinutes),
-                            color = Color.White,
+                            color = if (isUltraDark) Color(0xFFC5CBE0) else Color.White,
                             fontSize = 28.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
@@ -820,20 +965,20 @@ private fun RecommendationHeroBanner(
                 val rem = (3 - analysis.evaluatedRecords).coerceAtLeast(0)
                 Text(
                     text = if (analysis.totalRecords == 0) {
-                        "记录今晚的上床、入睡与白天小睡，次日补填起床状态；满 3 天即可自动推算最佳作息。"
+                        "点一下「现在上床」即可自动保存并开始计时；满 3 天含起床状态记录后自动推算最佳作息。"
                     } else {
-                        "已记录 ${analysis.totalRecords} 天（${analysis.evaluatedRecords} 天含起床状态），再补充 $rem 天起床状态即可推算最佳作息。"
+                        "已记录 ${analysis.totalRecords} 天（常规有效起床状态 ${analysis.evaluatedRecords} 天），再补充 $rem 天即可推算最佳作息。"
                     },
-                    color = Color(0xFFF3F4FF),
+                    color = Color(0xFFE0E5FF),
                     fontSize = 13.sp,
                     lineHeight = 19.sp
                 )
             }
 
             Surface(
-                onClick = onGoToProfile,
+                onClick = onOpenReminders,
                 shape = RoundedCornerShape(14.dp),
-                color = Color.White.copy(alpha = 0.18f),
+                color = Color.White.copy(alpha = 0.14f),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -846,13 +991,13 @@ private fun RecommendationHeroBanner(
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = if (nextReminderLabel != null) "睡前提醒已开启 · 下次 $nextReminderLabel"
-                            else "睡前/早晨提醒 & 桌面小组件设置",
+                            else "设置睡前 / 早晨定时提醒通知",
                             color = Color.White,
                             fontSize = 12.sp,
                             maxLines = 1
                         )
                     }
-                    Text("管理 ›", color = Color(0xFFFFE082), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("设置 ›", color = Color(0xFFFFE082), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }

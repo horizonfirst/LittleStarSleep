@@ -11,16 +11,17 @@ import androidx.room.Entity
 )
 data class SleepRecord(
     val babyId: Long = 1L,
-    val date: String, // yyyy-MM-dd，入睡当晚日期
-    val bedtimeMinutes: Int, // 上床时间（距当天中午12:00的分钟偏移）
-    val sleepTimeMinutes: Int, // 实际入睡时间（距当天中午12:00的分钟偏移）
-    val wakeUpTimeMinutes: Int? = null, // 次日起床时间（可选，距当天中午12:00的分钟偏移）
+    val date: String,
+    val bedtimeMinutes: Int,
+    val sleepTimeMinutes: Int,
+    val wakeUpTimeMinutes: Int? = null,
     val wakeUpStatusCode: Int = WakeUpStatus.PENDING.code,
-    val napsSerialized: String = "", // 白天小睡记录："13:00-14:30;16:00-16:30"
-    val nightWakingsSerialized: String = "", // 夜醒记录："02:15|喝奶/找安抚"
-    val bedtimeTags: String = "", // 睡前影响因子标签："看屏幕/动画|户外大运动"
-    val completedRituals: String = "", // 睡前仪式完成项："收好玩具|洗漱刷牙"
+    val napsSerialized: String = "",
+    val nightWakingsSerialized: String = "",
+    val bedtimeTags: String = "",
+    val completedRituals: String = "",
     val note: String = "",
+    val excludeFromAnalysis: Boolean = false, // 特殊日（生病/出游/聚餐），勾选后不拉偏最佳作息推算
     val updatedAt: Long = System.currentTimeMillis()
 ) {
     val wakeUpStatus: WakeUpStatus
@@ -38,31 +39,24 @@ data class SleepRecord(
     val completedRitualSet: Set<String>
         get() = SleepExtrasCodec.decodeCsvSet(completedRituals)
 
-    /** 夜间入睡耗时（分钟） */
     val sleepLatencyMinutes: Int
         get() = (sleepTimeMinutes - bedtimeMinutes).coerceAtLeast(0)
 
-    /** 白天总小睡时长（分钟） */
     val totalDaytimeNapMinutes: Int
         get() = naps.sumOf { it.durationMinutes }
 
-    /** 末次小睡结束时间（距当天 00:00 的分钟数） */
     val lastNapEndDayMinutes: Int?
         get() = naps.maxOfOrNull { it.endMinutes }
 
-    /** 夜间睡眠时长（分钟） */
     val totalNightSleepMinutes: Int?
         get() = wakeUpTimeMinutes?.let { (it - sleepTimeMinutes).coerceAtLeast(0) }
 
-    /** 24小时总睡眠时长（夜间睡眠 + 白天小睡） */
     val total24hSleepMinutes: Int?
         get() = totalNightSleepMinutes?.let { it + totalDaytimeNapMinutes }
 
-    /** 末次小睡醒来至晚上上床的清醒间隔（分钟） */
     val wakeWindowBeforeBedMinutes: Int?
         get() {
             val napEndDay = lastNapEndDayMinutes ?: return null
-            // 将晚上上床时间（距12:00偏移）转为距当天 00:00 的分钟数
             val bedDayMinutes = bedtimeMinutes + 12 * 60
             return (bedDayMinutes - napEndDay).takeIf { it > 0 }
         }

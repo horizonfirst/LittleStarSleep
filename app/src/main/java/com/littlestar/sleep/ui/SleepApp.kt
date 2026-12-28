@@ -33,7 +33,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,9 +55,11 @@ import com.littlestar.sleep.ui.components.CartoonIconKind
 import com.littlestar.sleep.ui.screens.AiAnalysisScreen
 import com.littlestar.sleep.ui.screens.HistoryScreen
 import com.littlestar.sleep.ui.screens.ProfileScreen
+import com.littlestar.sleep.ui.screens.ProfileSubPage
 import com.littlestar.sleep.ui.screens.RecordScreen
 import com.littlestar.sleep.ui.screens.TrendAnalysisScreen
 import com.littlestar.sleep.ui.theme.LocalGlassColors
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 private data class NavTabSpec(
@@ -72,9 +76,15 @@ fun SleepApp(viewModel: SleepViewModel) {
     val aiReports by viewModel.aiReports.collectAsStateWithLifecycle()
     val analysis by viewModel.analysis.collectAsStateWithLifecycle()
     val pendingRecentRecord by viewModel.pendingRecentRecord.collectAsStateWithLifecycle()
+    val lastKnownNap by viewModel.lastKnownNap.collectAsStateWithLifecycle()
     val editorState by viewModel.editorState.collectAsStateWithLifecycle()
+    val lastAutoSaveLabel by viewModel.lastAutoSaveLabel.collectAsStateWithLifecycle()
+    val soothingSession by viewModel.soothingSession.collectAsStateWithLifecycle()
+    val ongoingNapSession by viewModel.ongoingNapSession.collectAsStateWithLifecycle()
     val chartRange by viewModel.chartRange.collectAsStateWithLifecycle()
+    val chartPageOffset by viewModel.chartPageOffset.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+    val ultraDarkNight by viewModel.ultraDarkNight.collectAsStateWithLifecycle()
     val ritualSteps by viewModel.ritualSteps.collectAsStateWithLifecycle()
     val bedtimeReminder by viewModel.bedtimeReminder.collectAsStateWithLifecycle()
     val morningReminder by viewModel.morningReminder.collectAsStateWithLifecycle()
@@ -83,19 +93,24 @@ fun SleepApp(viewModel: SleepViewModel) {
     val aiConfig by viewModel.aiConfig.collectAsStateWithLifecycle()
     val aiLoading by viewModel.aiLoading.collectAsStateWithLifecycle()
     val aiTestStatus by viewModel.aiTestStatus.collectAsStateWithLifecycle()
+    val availableAiModels by viewModel.availableAiModels.collectAsStateWithLifecycle()
+    val aiModelsLoading by viewModel.aiModelsLoading.collectAsStateWithLifecycle()
     val whiteNoiseState by viewModel.whiteNoiseState.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val glass = LocalGlassColors.current
+
     var currentTab by remember { mutableIntStateOf(0) }
+    var profileSubPage by remember { mutableStateOf(ProfileSubPage.MAIN) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            viewModel.postMessage("已获取通知权限，睡前与早晨打卡提醒可正常推送")
+            viewModel.postMessage("已获取通知权限，睡前/早晨提醒与锁屏白噪音均可正常显示")
         } else {
             viewModel.postMessage("通知权限被拒绝，请在系统设置中为「小星眠」开启通知")
         }
@@ -110,7 +125,7 @@ fun SleepApp(viewModel: SleepViewModel) {
                     stream.write(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))
                     stream.write(viewModel.buildCsvContent().toByteArray(Charsets.UTF_8))
                 }
-                Toast.makeText(context, "CSV 备份导出成功", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "CSV 表格导出成功", Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
                 Toast.makeText(context, "导出失败：${e.message}", Toast.LENGTH_LONG).show()
             }
@@ -132,6 +147,39 @@ fun SleepApp(viewModel: SleepViewModel) {
         }
     }
 
+    val jsonExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                try {
+                    val jsonStr = viewModel.buildFullBackupJson()
+                    context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(jsonStr.toByteArray(Charsets.UTF_8))
+                    }
+                    Toast.makeText(context, "完整 JSON 备份导出成功（不含 API Key）", Toast.LENGTH_SHORT).show()
+                } catch (e: Exception) {
+                    Toast.makeText(context, "导出失败：${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    val jsonImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val text = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                    it.readText()
+                }
+                if (text != null) viewModel.restoreFullBackupJson(text)
+            } catch (e: Exception) {
+                Toast.makeText(context, "读取备份失败：${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     LaunchedEffect(snackbarMessage) {
         snackbarMessage?.let { msg ->
             snackbarHostState.showSnackbar(msg)
@@ -139,7 +187,6 @@ fun SleepApp(viewModel: SleepViewModel) {
         }
     }
 
-    // 5 栏直达底部导航
     val tabs = remember {
         listOf(
             NavTabSpec("每日记录", CartoonIconKind.NAV_RECORD),
@@ -169,15 +216,16 @@ fun SleepApp(viewModel: SleepViewModel) {
                                         1 -> "睡眠曲线与基准分析"
                                         2 -> "AI 智能睡眠顾问"
                                         3 -> "历史睡眠档案"
-                                        else -> "我的与家庭管理"
+                                        else -> profileSubPage.topBarTitle
                                     },
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = 18.sp,
                                     color = glass.textPrimary
                                 )
                                 if (currentTab == 0 && activeBaby != null) {
+                                    val saveSuffix = lastAutoSaveLabel?.let { " · $it" } ?: ""
                                     Text(
-                                        text = "${activeBaby!!.gender} · ${activeBaby!!.formatAgeLabel()}",
+                                        text = "${activeBaby!!.gender} · ${activeBaby!!.formatAgeLabel()}$saveSuffix",
                                         fontSize = 11.sp,
                                         color = glass.textSecondary
                                     )
@@ -188,7 +236,10 @@ fun SleepApp(viewModel: SleepViewModel) {
                     actions = {
                         if (allBabies.size > 1 && currentTab != 4) {
                             Surface(
-                                onClick = { currentTab = 4 },
+                                onClick = {
+                                    profileSubPage = ProfileSubPage.MAIN
+                                    currentTab = 4
+                                },
                                 shape = RoundedCornerShape(16.dp),
                                 color = glass.chipSurface,
                                 modifier = Modifier.padding(end = 12.dp)
@@ -209,7 +260,6 @@ fun SleepApp(viewModel: SleepViewModel) {
                 )
             },
             bottomBar = {
-                // 毛玻璃悬浮 5 栏导航条
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -236,15 +286,16 @@ fun SleepApp(viewModel: SleepViewModel) {
                                         if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
                                         else Color.Transparent
                                     )
-                                    .clickable { currentTab = index }
+                                    .clickable {
+                                        if (index == 4 && currentTab == 4) {
+                                            profileSubPage = ProfileSubPage.MAIN
+                                        }
+                                        currentTab = index
+                                    }
                                     .padding(vertical = 6.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                CartoonIcon(
-                                    kind = tab.icon,
-                                    size = 24.dp,
-                                    selected = selected
-                                )
+                                CartoonIcon(kind = tab.icon, size = 24.dp, selected = selected)
                                 Spacer(Modifier.height(2.dp))
                                 Text(
                                     text = tab.title,
@@ -265,16 +316,26 @@ fun SleepApp(viewModel: SleepViewModel) {
                     0 -> RecordScreen(
                         activeBaby = activeBaby,
                         editorState = editorState,
+                        lastAutoSaveLabel = lastAutoSaveLabel,
+                        soothingSession = soothingSession,
+                        ongoingNapSession = ongoingNapSession,
+                        lastKnownNap = lastKnownNap,
                         analysis = analysis,
                         pendingRecentRecord = pendingRecentRecord,
                         nextBedtimeReminderLabel = if (bedtimeReminder.enabled) nextBedtimeLabel else null,
                         ritualSteps = ritualSteps,
                         whiteNoiseState = whiteNoiseState,
                         onSelectDate = viewModel::selectDate,
+                        onQuickBedtimeNow = viewModel::quickCheckInBedtimeNow,
+                        onQuickSleepNow = viewModel::quickCheckInSleepNow,
+                        onDismissSoothing = viewModel::dismissSoothingSession,
+                        onQuickWakeNow = viewModel::quickCheckInWakeUpNow,
                         onUpdateBedtime = viewModel::updateBedtime,
                         onUpdateSleepTime = viewModel::updateSleepTime,
                         onUpdateWakeUpTime = viewModel::updateWakeUpTime,
                         onUpdateWakeUpStatus = viewModel::updateWakeUpStatus,
+                        onToggleExcludeSpecial = viewModel::toggleExcludeFromAnalysis,
+                        onToggleOngoingNap = viewModel::toggleOngoingNapNow,
                         onAddNap = viewModel::addNap,
                         onRemoveNap = viewModel::removeNap,
                         onAddNightWaking = viewModel::addNightWaking,
@@ -287,14 +348,19 @@ fun SleepApp(viewModel: SleepViewModel) {
                         onUpdateNote = viewModel::updateNote,
                         onSave = viewModel::saveCurrentRecord,
                         onQuickUpdateMorningStatus = viewModel::quickUpdateMorningStatus,
-                        onGoToProfile = { currentTab = 4 }
+                        onOpenReminders = {
+                            profileSubPage = ProfileSubPage.REMINDERS
+                            currentTab = 4
+                        }
                     )
                     1 -> TrendAnalysisScreen(
                         activeBaby = activeBaby,
                         records = allRecords,
                         chartRange = chartRange,
+                        chartPageOffset = chartPageOffset,
                         analysis = analysis,
                         onRangeChange = viewModel::setChartRange,
+                        onShiftPage = viewModel::shiftChartPage,
                         onShareWeeklyReport = {
                             viewModel.exportWeeklyReportImage { res ->
                                 res.shareUri?.let { uri ->
@@ -315,7 +381,11 @@ fun SleepApp(viewModel: SleepViewModel) {
                         isLoading = aiLoading,
                         onGenerateReport = viewModel::generateAiReport,
                         onDeleteReport = viewModel::deleteAiReport,
-                        onGoToAiConfig = { currentTab = 4 }
+                        onGoToAiConfig = {
+                            profileSubPage = ProfileSubPage.AI_CONFIG
+                            currentTab = 4
+                        },
+                        onMessage = viewModel::postMessage
                     )
                     3 -> HistoryScreen(
                         babyName = activeBaby?.name ?: "宝宝",
@@ -328,8 +398,7 @@ fun SleepApp(viewModel: SleepViewModel) {
                         onDeleteRecord = viewModel::deleteRecord,
                         onExportCsv = {
                             val name = activeBaby?.name ?: "宝宝"
-                            val fileName = "小星眠_${name}_${TimeUtils.formatDate(LocalDate.now())}.csv"
-                            csvExportLauncher.launch(fileName)
+                            csvExportLauncher.launch("小星眠_${name}_${TimeUtils.formatDate(LocalDate.now())}.csv")
                         },
                         onImportCsv = {
                             csvImportLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*"))
@@ -337,25 +406,32 @@ fun SleepApp(viewModel: SleepViewModel) {
                         onClearAllData = viewModel::clearAllRecordsForCurrentBaby
                     )
                     4 -> ProfileScreen(
+                        subPage = profileSubPage,
+                        onNavigateSubPage = { profileSubPage = it },
                         babies = allBabies,
                         activeBaby = activeBaby,
                         themeMode = themeMode,
+                        ultraDarkNight = ultraDarkNight,
                         aiConfig = aiConfig,
                         aiLoading = aiLoading,
                         aiTestStatus = aiTestStatus,
+                        availableAiModels = availableAiModels,
+                        aiModelsLoading = aiModelsLoading,
                         bedtimeReminder = bedtimeReminder,
                         morningReminder = morningReminder,
                         nextBedtimeLabel = nextBedtimeLabel,
                         nextMorningLabel = nextMorningLabel,
-                        analysis = analysis,
                         ritualSteps = ritualSteps,
                         onSwitchBaby = viewModel::switchBaby,
                         onAddBaby = viewModel::addBaby,
                         onUpdateBaby = viewModel::updateBaby,
                         onDeleteBaby = viewModel::deleteBaby,
                         onChangeThemeMode = viewModel::setThemeMode,
+                        onToggleUltraDark = viewModel::setUltraDarkNight,
                         onApplyAiPreset = viewModel::applyAiPreset,
+                        onUpdateAiProtocol = viewModel::updateAiProtocol,
                         onSaveAiConfig = viewModel::saveAiConfig,
+                        onFetchAiModels = viewModel::fetchAvailableAiModels,
                         onTestAiConnection = viewModel::testAiConnection,
                         onUpdateBedtimeReminder = viewModel::updateBedtimeReminder,
                         onUpdateMorningReminder = viewModel::updateMorningReminder,
@@ -369,6 +445,19 @@ fun SleepApp(viewModel: SleepViewModel) {
                         onTestBedtimeNotif = viewModel::sendTestBedtimeNotification,
                         onTestMorningNotif = viewModel::sendTestMorningNotification,
                         onUpdateRitualSteps = viewModel::updateRitualSteps,
+                        onExportFullJson = {
+                            jsonExportLauncher.launch("小星眠完整备份_${TimeUtils.formatDate(LocalDate.now())}.json")
+                        },
+                        onImportFullJson = {
+                            jsonImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                        },
+                        onExportCsv = {
+                            val name = activeBaby?.name ?: "宝宝"
+                            csvExportLauncher.launch("小星眠_${name}_${TimeUtils.formatDate(LocalDate.now())}.csv")
+                        },
+                        onImportCsv = {
+                            csvImportLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*"))
+                        },
                         onMessage = viewModel::postMessage
                     )
                 }

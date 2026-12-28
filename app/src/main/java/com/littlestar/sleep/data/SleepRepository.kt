@@ -26,6 +26,8 @@ class SleepRepository(private val dao: SleepDao) {
 
     suspend fun addBaby(baby: BabyProfile): Long = dao.insertBaby(baby)
 
+    suspend fun insertBabies(babies: List<BabyProfile>) = dao.insertBabies(babies)
+
     suspend fun updateBaby(baby: BabyProfile) = dao.updateBaby(baby)
 
     suspend fun deleteBabyAndData(baby: BabyProfile) {
@@ -37,6 +39,8 @@ class SleepRepository(private val dao: SleepDao) {
     fun observeRecords(babyId: Long): Flow<List<SleepRecord>> = dao.observeRecordsForBaby(babyId)
 
     suspend fun getRecordsOnce(babyId: Long): List<SleepRecord> = dao.getRecordsForBabyOnce(babyId)
+
+    suspend fun getAllRecordsGlobalOnce(): List<SleepRecord> = dao.getAllRecordsGlobalOnce()
 
     suspend fun getRecord(babyId: Long, date: String): SleepRecord? = dao.getRecord(babyId, date)
 
@@ -50,7 +54,11 @@ class SleepRepository(private val dao: SleepDao) {
 
     fun observeAiReports(babyId: Long): Flow<List<AiReportRecord>> = dao.observeAiReportsForBaby(babyId)
 
+    suspend fun getAllAiReportsGlobalOnce(): List<AiReportRecord> = dao.getAllAiReportsGlobalOnce()
+
     suspend fun saveAiReport(report: AiReportRecord): Long = dao.insertAiReport(report)
+
+    suspend fun saveAiReports(reports: List<AiReportRecord>) = dao.insertAiReports(reports)
 
     suspend fun deleteAiReport(report: AiReportRecord) = dao.deleteAiReport(report)
 }

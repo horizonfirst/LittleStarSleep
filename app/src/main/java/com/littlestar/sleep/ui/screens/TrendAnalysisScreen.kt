@@ -13,15 +13,22 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -38,6 +45,7 @@ import com.littlestar.sleep.ui.ChartRange
 import com.littlestar.sleep.ui.components.GlassCard
 import com.littlestar.sleep.ui.components.GlassSelectTile
 import com.littlestar.sleep.ui.components.SleepTrendChart
+import com.littlestar.sleep.ui.components.TotalSleepBarChart
 import com.littlestar.sleep.ui.theme.ChartBedtimeLine
 import com.littlestar.sleep.ui.theme.ChartRecommendLine
 import com.littlestar.sleep.ui.theme.ChartSleepLine
@@ -45,6 +53,7 @@ import com.littlestar.sleep.ui.theme.LocalGlassColors
 import com.littlestar.sleep.ui.theme.StatusHeavy
 import com.littlestar.sleep.ui.theme.StatusMild
 import com.littlestar.sleep.ui.theme.StatusRefreshed
+import java.time.LocalDate
 import kotlin.math.abs
 
 @Composable
@@ -52,12 +61,23 @@ fun TrendAnalysisScreen(
     activeBaby: BabyProfile?,
     records: List<SleepRecord>,
     chartRange: ChartRange,
+    chartPageOffset: Int,
     analysis: OptimalSleepAnalysis,
     onRangeChange: (ChartRange) -> Unit,
+    onShiftPage: (Int) -> Unit,
     onShareWeeklyReport: () -> Unit
 ) {
     val glass = LocalGlassColors.current
     val benchmark = SleepBenchmark.forAgeMonths(activeBaby?.ageInMonths())
+    var chartMode by remember { mutableIntStateOf(0) } // 0 = 上床入睡曲线, 1 = 24h总睡眠柱状图
+
+    val today = remember { LocalDate.now() }
+    val endDate = remember(chartRange, chartPageOffset, today) {
+        today.minusDays(chartPageOffset.toLong() * chartRange.days)
+    }
+    val startDate = remember(chartRange, endDate) {
+        endDate.minusDays((chartRange.days - 1).toLong())
+    }
 
     Column(
         modifier = Modifier
@@ -66,32 +86,85 @@ fun TrendAnalysisScreen(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. 一周 / 一月双曲线图（清晰 2 栏分段切换，不挤压标题）
+        // 1. 趋势图表主卡片（支持周/月切换 + 翻页回看 + 24h 总睡眠视图切换）
         GlassCard {
-            Text("上床与入睡时间曲线", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = "曲线越靠下表示越早入睡；两线间阴影越窄说明入睡越快",
-                fontSize = 12.sp,
-                color = glass.textSecondary
-            )
-            Spacer(Modifier.height(10.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassSelectTile(
+                    title = "上床入睡曲线",
+                    selected = chartMode == 0,
+                    onClick = { chartMode = 0 },
+                    modifier = Modifier.weight(1f)
+                )
+                GlassSelectTile(
+                    title = "24h 总睡眠时长",
+                    selected = chartMode == 1,
+                    onClick = { chartMode = 1 },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Spacer(Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ChartRange.entries.forEach { range ->
                     GlassSelectTile(
-                        title = if (range == ChartRange.WEEK) "近一周（7天）" else "近一月（30天）",
+                        title = if (range == ChartRange.WEEK) "一周视图 (7天)" else "一月视图 (30天)",
                         selected = chartRange == range,
                         onClick = { onRangeChange(range) },
                         modifier = Modifier.weight(1f)
                     )
                 }
             }
-            Spacer(Modifier.height(12.dp))
-            SleepTrendChart(
-                records = records,
-                range = chartRange,
-                recommendedBedtimeMinutes = analysis.recommendedBedtimeMinutes
-            )
+            Spacer(Modifier.height(8.dp))
+
+            // 周期翻页条（回看历史周 / 历史月）
+            Surface(shape = RoundedCornerShape(12.dp), color = glass.chipSurface.copy(alpha = 0.6f), modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { onShiftPage(1) }) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "上一周期", tint = glass.textPrimary)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "${TimeUtils.formatShortDate(startDate)} ~ ${TimeUtils.formatShortDate(endDate)}",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = glass.textPrimary
+                        )
+                        Text(
+                            text = if (chartPageOffset == 0) {
+                                if (chartRange == ChartRange.WEEK) "最近 7 天" else "最近 30 天"
+                            } else {
+                                "前第 ${chartPageOffset} 个周期"
+                            },
+                            fontSize = 10.sp,
+                            color = glass.textSecondary
+                        )
+                    }
+                    IconButton(onClick = { onShiftPage(-1) }, enabled = chartPageOffset > 0) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "下一周期", tint = glass.textPrimary)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            if (chartMode == 0) {
+                SleepTrendChart(
+                    records = records,
+                    range = chartRange,
+                    endDate = endDate,
+                    recommendedBedtimeMinutes = analysis.recommendedBedtimeMinutes
+                )
+            } else {
+                TotalSleepBarChart(
+                    records = records,
+                    range = chartRange,
+                    endDate = endDate,
+                    benchmark = benchmark
+                )
+            }
+
             Spacer(Modifier.height(12.dp))
             FilledTonalButton(
                 onClick = onShareWeeklyReport,
@@ -145,14 +218,10 @@ fun TrendAnalysisScreen(
                 MiniStatCard("日均夜醒", analysis.avgNightWakings?.let { String.format("%.1f次", it) } ?: "--", Modifier.weight(1f))
             }
             Spacer(Modifier.height(8.dp))
-            Text(
-                text = "推荐白天小睡节奏：${benchmark.recommendedNapText}",
-                fontSize = 12.sp,
-                color = glass.textSecondary
-            )
+            Text("推荐白天小睡节奏：${benchmark.recommendedNapText}", fontSize = 12.sp, color = glass.textSecondary)
         }
 
-        // 3. 白天小睡联合分析（2×2 宽敞指标网格）
+        // 3. 白天小睡联合分析（2×2 网格）
         GlassCard {
             Text("白天小睡 vs 晚上入睡分析", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
             Spacer(Modifier.height(10.dp))
@@ -163,19 +232,14 @@ fun TrendAnalysisScreen(
                     MiniStatCard("小睡日均时长", nap.avgNapMinutesOnNapDays?.let { TimeUtils.formatDuration(it) } ?: "--", Modifier.weight(1f))
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MiniStatCard("长午睡(>90分)入睡耗时", nap.avgLatencyWithLongNap?.let { "${it} 分钟" } ?: "--", Modifier.weight(1f))
-                    MiniStatCard("短/无午睡入睡耗时", nap.avgLatencyWithShortNap?.let { "${it} 分钟" } ?: "--", Modifier.weight(1f))
+                    MiniStatCard("长午睡(>90分)耗时", nap.avgLatencyWithLongNap?.let { "${it} 分钟" } ?: "--", Modifier.weight(1f))
+                    MiniStatCard("短/无午睡耗时", nap.avgLatencyWithShortNap?.let { "${it} 分钟" } ?: "--", Modifier.weight(1f))
                 }
             }
             if (nap.lateNapEndWarning != null) {
                 Spacer(Modifier.height(8.dp))
                 Surface(shape = RoundedCornerShape(12.dp), color = glass.mildBg, modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = "提示：${nap.lateNapEndWarning}",
-                        fontSize = 12.sp,
-                        color = StatusMild,
-                        modifier = Modifier.padding(10.dp)
-                    )
+                    Text("提示：${nap.lateNapEndWarning}", fontSize = 12.sp, color = StatusMild, modifier = Modifier.padding(10.dp))
                 }
             }
         }
@@ -218,11 +282,7 @@ fun TrendAnalysisScreen(
                             fontSize = 14.sp,
                             color = glass.textPrimary
                         )
-                        Text(
-                            text = "自然醒率 ${ww.weekdayRefreshedRate?.let { "$it%" } ?: "--"}",
-                            fontSize = 12.sp,
-                            color = StatusRefreshed
-                        )
+                        Text("自然醒率 ${ww.weekdayRefreshedRate?.let { "$it%" } ?: "--"}", fontSize = 12.sp, color = StatusRefreshed)
                     }
                 }
                 Surface(shape = RoundedCornerShape(14.dp), color = glass.chipSurface, modifier = Modifier.weight(1f)) {
@@ -235,17 +295,13 @@ fun TrendAnalysisScreen(
                             fontSize = 14.sp,
                             color = glass.textPrimary
                         )
-                        Text(
-                            text = "自然醒率 ${ww.weekendRefreshedRate?.let { "$it%" } ?: "--"}",
-                            fontSize = 12.sp,
-                            color = StatusMild
-                        )
+                        Text("自然醒率 ${ww.weekendRefreshedRate?.let { "$it%" } ?: "--"}", fontSize = 12.sp, color = StatusMild)
                     }
                 }
             }
         }
 
-        // 5. 智能推算最佳时间总览（2×2 统计网格）
+        // 5. 智能推算最佳时间总览
         GlassCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -270,7 +326,8 @@ fun TrendAnalysisScreen(
                 color = ChartRecommendLine
             )
             Spacer(Modifier.height(4.dp))
-            Text("${analysis.confidence.detail}（已有效评估 ${analysis.evaluatedRecords} 天）", fontSize = 12.sp, color = glass.textSecondary)
+            val specialHint = if (analysis.excludedSpecialDays > 0) " · 已排除 ${analysis.excludedSpecialDays} 天特殊日" else ""
+            Text("${analysis.confidence.detail}（已评估 ${analysis.evaluatedRecords} 天$specialHint）", fontSize = 12.sp, color = glass.textSecondary)
 
             if (analysis.recommendedBedtimeMinutes != null && analysis.recommendedSleepTimeMinutes != null) {
                 Spacer(Modifier.height(10.dp))

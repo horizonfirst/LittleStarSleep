@@ -21,7 +21,8 @@ class MainActivity : ComponentActivity() {
                 factory = SleepViewModel.Factory(app.applicationContext, app.repository)
             )
             val themeMode by vm.themeMode.collectAsStateWithLifecycle()
-            LittleStarSleepTheme(themeMode = themeMode) {
+            val ultraDark by vm.ultraDarkNight.collectAsStateWithLifecycle()
+            LittleStarSleepTheme(themeMode = themeMode, ultraDarkNight = ultraDark) {
                 SleepApp(viewModel = vm)
             }
         }

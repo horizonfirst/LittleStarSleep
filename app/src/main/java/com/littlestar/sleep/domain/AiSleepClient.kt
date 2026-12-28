@@ -1,6 +1,7 @@
 package com.littlestar.sleep.domain
 
 import com.littlestar.sleep.data.AiModelConfig
+import com.littlestar.sleep.data.AiProtocolType
 import com.littlestar.sleep.data.BabyProfile
 import com.littlestar.sleep.data.SleepRecord
 import kotlinx.coroutines.Dispatchers
@@ -11,23 +12,184 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.URLEncoder
+import java.net.UnknownHostException
 
 data class AiCallResult(
     val success: Boolean,
     val content: String
 )
 
+data class AiModelsResult(
+    val success: Boolean,
+    val models: List<String>,
+    val message: String
+)
+
 /**
- * 通用 OpenAI 兼容协议 AI 客户端（零第三方网络库依赖，直接支持 OpenAI / DeepSeek / Gemini 兼容 / 自定义中转）
+ * 双协议 AI 客户端（OpenAI 兼容 + Gemini 原生），零第三方网络依赖：
+ * - 安全 URL 路径拼接（自动去重斜杠、自动补全 /v1 或 /v1beta，防止漏填路径报 404）
+ * - 支持一键拉取当前 Key 可用模型列表
+ * - 放宽思考型/推理型模型输出 token 上限，精准诊断 401/403/404/429/截断/超时
  */
 object AiSleepClient {
 
-    private fun buildEndpointUrl(baseUrl: String): String {
-        val trimmed = baseUrl.trim().trimEnd('/')
-        return when {
-            trimmed.endsWith("/chat/completions") -> trimmed
-            else -> "$trimmed/chat/completions"
+    /**
+     * 安全拼接最终对话请求地址（供实际请求与界面实时预览）
+     */
+    fun buildChatEndpointUrl(
+        baseUrl: String,
+        protocol: AiProtocolType,
+        modelName: String
+    ): String {
+        val clean = baseUrl.trim().trimEnd('/')
+        if (clean.isEmpty()) return ""
+        val cleanModel = modelName.trim().removePrefix("models/")
+
+        return when (protocol) {
+            AiProtocolType.OPENAI_COMPAT -> {
+                when {
+                    clean.endsWith("/chat/completions") -> clean
+                    clean.endsWith("/v1") ||
+                        clean.endsWith("/openai") ||
+                        clean.endsWith("/compatible-mode/v1") ||
+                        clean.endsWith("/v1beta/openai") ||
+                        clean.matches(Regex(".*/v\\d+$")) -> "$clean/chat/completions"
+                    else -> "$clean/v1/chat/completions"
+                }
+            }
+            AiProtocolType.GEMINI_NATIVE -> {
+                val baseNoOpenAi = clean
+                    .removeSuffix("/chat/completions")
+                    .removeSuffix("/openai")
+                    .trimEnd('/')
+                val versioned = when {
+                    baseNoOpenAi.endsWith("/v1beta") || baseNoOpenAi.endsWith("/v1") -> baseNoOpenAi
+                    else -> "$baseNoOpenAi/v1beta"
+                }
+                "$versioned/models/${cleanModel.ifBlank { "{model}" }}:generateContent"
+            }
+        }
+    }
+
+    /**
+     * 安全拼接拉取模型列表地址
+     */
+    fun buildModelsEndpointUrl(baseUrl: String, protocol: AiProtocolType): String {
+        val clean = baseUrl.trim().trimEnd('/')
+        if (clean.isEmpty()) return ""
+
+        return when (protocol) {
+            AiProtocolType.OPENAI_COMPAT -> {
+                val base = clean.removeSuffix("/chat/completions").trimEnd('/')
+                when {
+                    base.endsWith("/models") -> base
+                    base.endsWith("/v1") ||
+                        base.endsWith("/openai") ||
+                        base.endsWith("/compatible-mode/v1") ||
+                        base.endsWith("/v1beta/openai") ||
+                        base.matches(Regex(".*/v\\d+$")) -> "$base/models"
+                    else -> "$base/v1/models"
+                }
+            }
+            AiProtocolType.GEMINI_NATIVE -> {
+                val baseNoOpenAi = clean
+                    .removeSuffix("/chat/completions")
+                    .removeSuffix("/openai")
+                    .trimEnd('/')
+                val versioned = when {
+                    baseNoOpenAi.endsWith("/v1beta") || baseNoOpenAi.endsWith("/v1") -> baseNoOpenAi
+                    else -> "$baseNoOpenAi/v1beta"
+                }
+                "$versioned/models"
+            }
+        }
+    }
+
+    suspend fun fetchAvailableModels(config: AiModelConfig): AiModelsResult = withContext(Dispatchers.IO) {
+        if (config.baseUrl.isBlank() || config.apiKey.isBlank()) {
+            return@withContext AiModelsResult(false, emptyList(), "请先填写接口地址 (Base URL) 和 API Key，再拉取可用模型。")
+        }
+
+        var conn: HttpURLConnection? = null
+        return@withContext try {
+            val baseEndpoint = buildModelsEndpointUrl(config.baseUrl, config.protocol)
+            val fullUrl = if (config.protocol == AiProtocolType.GEMINI_NATIVE) {
+                val sep = if (baseEndpoint.contains("?")) "&" else "?"
+                "$baseEndpoint${sep}key=${URLEncoder.encode(config.apiKey.trim(), "UTF-8")}"
+            } else {
+                baseEndpoint
+            }
+
+            conn = (URL(fullUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 15000
+                readTimeout = 20000
+                setRequestProperty("Accept", "application/json")
+                if (config.protocol == AiProtocolType.OPENAI_COMPAT) {
+                    setRequestProperty("Authorization", "Bearer ${config.apiKey.trim()}")
+                }
+            }
+
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.let { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { r -> r.readText() } } ?: ""
+
+            if (code !in 200..299) {
+                return@withContext AiModelsResult(false, emptyList(), diagnoseHttpError(code, body))
+            }
+
+            val root = JSONObject(body)
+            val list = mutableListOf<String>()
+
+            if (config.protocol == AiProtocolType.GEMINI_NATIVE) {
+                val arr = root.optJSONArray("models")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val methods = obj.optJSONArray("supportedGenerationMethods")
+                        var supportsGenerate = methods == null
+                        if (methods != null) {
+                            for (m in 0 until methods.length()) {
+                                if (methods.optString(m) == "generateContent") {
+                                    supportsGenerate = true
+                                    break
+                                }
+                            }
+                        }
+                        if (supportsGenerate) {
+                            val id = obj.optString("name").removePrefix("models/").trim()
+                            if (id.isNotEmpty()) list.add(id)
+                        }
+                    }
+                }
+            } else {
+                val arr = root.optJSONArray("data") ?: root.optJSONArray("models")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.opt(i)
+                        val id = when (item) {
+                            is JSONObject -> item.optString("id").ifBlank { item.optString("name") }
+                            is String -> item
+                            else -> ""
+                        }.removePrefix("models/").trim()
+                        if (id.isNotEmpty()) list.add(id)
+                    }
+                }
+            }
+
+            val sorted = list.distinct().sorted()
+            if (sorted.isEmpty()) {
+                AiModelsResult(false, emptyList(), "接口连通但未返回可选模型列表，您仍可直接在下方手动输入模型名称。")
+            } else {
+                AiModelsResult(true, sorted, "已拉取 ${sorted.size} 个可用模型")
+            }
+        } catch (e: Exception) {
+            AiModelsResult(false, emptyList(), diagnoseNetworkException(e))
+        } finally {
+            conn?.disconnect()
         }
     }
 
@@ -35,11 +197,11 @@ object AiSleepClient {
         if (!config.isConfigured) {
             return@withContext AiCallResult(false, "请先完整填写接口地址 (Base URL)、API Key 和模型名称。")
         }
-        requestChatCompletion(
+        requestCompletion(
             config = config,
-            systemPrompt = "你是一个连通性测试助手。",
-            userPrompt = "请只回复：连接成功",
-            maxTokens = 32
+            systemPrompt = "你是一个简洁的连通性测试助手。",
+            userPrompt = "请只回复四个字：连接成功",
+            maxOutputTokens = 256
         )
     }
 
@@ -62,14 +224,14 @@ object AiSleepClient {
         val benchmark = SleepBenchmark.forAgeMonths(baby.ageInMonths())
 
         val defaultSystem = """
-你是一位经验丰富的儿童睡眠顾问与育儿专家。请根据家长记录的宝宝睡眠数据，用温暖、专业、条理清晰的中文输出一份可执行的睡眠分析报告。
-输出结构建议：
-1. 【核心亮点与总体评价】
-2. 【最佳上床与入睡节奏建议】（结合入睡耗时与次日起床状态）
-3. 【白天小睡与清醒窗口评估】
-4. 【赖床/夜醒/周末偏移的关键诱因诊断】（结合睡前标签与备注）
-5. 【未来 5 天具体改善行动清单】（给出 3 条简单好落地的建议）
-最后用一句简短声明提醒：以上分析仅供参考，如有持续打鼾、呼吸暂停或严重睡眠障碍请咨询儿科医生。
+你是一位经验丰富的儿童睡眠顾问与育儿专家。请根据家长记录的宝宝睡眠数据，用温暖、专业、条理清晰的中文输出一份可执行的睡眠分析报告（可使用简洁 Markdown 标题和要点）。
+请包含以下 5 个部分：
+### 1. 核心亮点与总体评价
+### 2. 最佳上床与入睡节奏建议
+### 3. 白天小睡与清醒窗口评估
+### 4. 赖床 / 夜醒 / 周末偏移诱因诊断
+### 5. 未来 5 天具体改善行动清单（3 条简单可落地建议）
+末尾附一句提醒：以上分析仅供参考，如存在持续打鼾、呼吸暂停或严重睡眠异常请咨询儿科医生。
         """.trimIndent()
 
         val systemPrompt = if (config.customPrompt.isNotBlank()) {
@@ -79,10 +241,10 @@ object AiSleepClient {
         }
 
         val dataSummary = buildString {
-            appendLine("宝宝档案：${baby.name}（${baby.gender}，年龄：$ageText，科学睡眠参考区间：${benchmark.minTotalMinutes / 60}~${benchmark.maxTotalMinutes / 60}小时/天，建议小睡：${benchmark.recommendedNapText}）")
-            appendLine("分析周期：近 $rangeDays 天（共 ${recentRecords.size} 条有效记录）")
+            appendLine("宝宝档案：${baby.name}（${baby.gender}，年龄：$ageText，AASM参考总睡：${benchmark.minTotalMinutes / 60}~${benchmark.maxTotalMinutes / 60}小时/天，建议小睡：${benchmark.recommendedNapText}）")
+            appendLine("分析周期：近 $rangeDays 天（共 ${recentRecords.size} 条记录，其中 ${recentRecords.count { it.excludeFromAnalysis }} 天标记为特殊日）")
             analysis.recommendedBedtimeMinutes?.let {
-                appendLine("本地算法推算最佳上床：${TimeUtils.formatOffsetMinutes(it)}，最佳入睡：${TimeUtils.formatOffsetMinutes(analysis.recommendedSleepTimeMinutes ?: it)}")
+                appendLine("本地推算最佳上床：${TimeUtils.formatOffsetMinutes(it)}，最佳入睡：${TimeUtils.formatOffsetMinutes(analysis.recommendedSleepTimeMinutes ?: it)}")
             }
             analysis.avgLatencyMinutes?.let { appendLine("平均入睡耗时：${it}分钟") }
             analysis.refreshedRatePercent?.let { appendLine("自然醒比例：${it}%") }
@@ -90,42 +252,55 @@ object AiSleepClient {
                 appendLine("周末相对工作日入睡偏移：${it}分钟")
             }
             appendLine()
-            appendLine("每日明细（日期 | 上床 | 入睡 | 耗时 | 白天小睡 | 次日起床及状态 | 夜醒 | 睡前标签 | 备注）：")
+            appendLine("每日明细（日期 | 上床 | 入睡 | 耗时 | 白天小睡 | 次日起床及状态 | 夜醒 | 睡前标签 | 特殊日 | 备注）：")
             recentRecords.forEach { r ->
                 val napsStr = if (r.naps.isEmpty()) "无小睡" else "${r.napsSerialized}(共${r.totalDaytimeNapMinutes}分)"
                 val wakeStr = r.wakeUpTimeMinutes?.let { TimeUtils.formatOffsetMinutes(it) } ?: "未填"
                 val wakingStr = if (r.nightWakings.isEmpty()) "无" else "${r.nightWakings.size}次(${r.nightWakingsSerialized})"
                 val tagsStr = r.bedtimeTags.ifBlank { "无" }
+                val specialStr = if (r.excludeFromAnalysis) "是" else "否"
                 val noteStr = r.note.ifBlank { "无" }
                 appendLine(
                     "${r.date} | ${TimeUtils.formatOffsetMinutes(r.bedtimeMinutes)} | " +
                         "${TimeUtils.formatOffsetMinutes(r.sleepTimeMinutes)} | ${r.sleepLatencyMinutes}分 | " +
-                        "$napsStr | $wakeStr(${r.wakeUpStatus.label}) | 夜醒:$wakingStr | 标签:$tagsStr | 备注:$noteStr"
+                        "$napsStr | $wakeStr(${r.wakeUpStatus.label}) | 夜醒:$wakingStr | 标签:$tagsStr | 特殊日:$specialStr | 备注:$noteStr"
                 )
             }
         }
 
-        requestChatCompletion(
+        requestCompletion(
             config = config,
             systemPrompt = systemPrompt,
             userPrompt = dataSummary,
-            maxTokens = 1400
+            maxOutputTokens = 4096
         )
     }
 
-    private fun requestChatCompletion(
+    private fun requestCompletion(
         config: AiModelConfig,
         systemPrompt: String,
         userPrompt: String,
-        maxTokens: Int
+        maxOutputTokens: Int
+    ): AiCallResult {
+        return when (config.protocol) {
+            AiProtocolType.OPENAI_COMPAT -> requestOpenAiCompat(config, systemPrompt, userPrompt, maxOutputTokens)
+            AiProtocolType.GEMINI_NATIVE -> requestGeminiNative(config, systemPrompt, userPrompt, maxOutputTokens)
+        }
+    }
+
+    private fun requestOpenAiCompat(
+        config: AiModelConfig,
+        systemPrompt: String,
+        userPrompt: String,
+        maxOutputTokens: Int
     ): AiCallResult {
         var conn: HttpURLConnection? = null
         return try {
-            val url = URL(buildEndpointUrl(config.baseUrl))
-            conn = (url.openConnection() as HttpURLConnection).apply {
+            val endpoint = buildChatEndpointUrl(config.baseUrl, AiProtocolType.OPENAI_COMPAT, config.modelName)
+            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 20000
-                readTimeout = 60000
+                readTimeout = 90000
                 doOutput = true
                 doInput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
@@ -140,44 +315,161 @@ object AiSleepClient {
                 put("model", config.modelName.trim())
                 put("messages", messages)
                 put("temperature", 0.6)
-                put("max_tokens", maxTokens)
+                put("max_tokens", maxOutputTokens)
             }
 
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
-                writer.write(payload.toString())
-                writer.flush()
-            }
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
 
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val responseBody = if (stream != null) {
-                BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
-            } else {
-                ""
-            }
+            val body = stream?.let { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { r -> r.readText() } } ?: ""
 
             if (code !in 200..299) {
-                val errDetail = try {
-                    JSONObject(responseBody).optJSONObject("error")?.optString("message")
-                        ?.takeIf { it.isNotBlank() } ?: responseBody.take(260)
-                } catch (_: Exception) {
-                    responseBody.take(260)
-                }
-                return AiCallResult(false, "接口返回错误 (HTTP $code)：$errDetail")
+                return AiCallResult(false, diagnoseHttpError(code, body))
             }
 
-            val root = JSONObject(responseBody)
-            val choices = root.optJSONArray("choices")
-            val text = choices?.optJSONObject(0)?.optJSONObject("message")?.optString("content")?.trim()
-            if (text.isNullOrBlank()) {
-                AiCallResult(false, "模型返回内容为空，请检查模型名称是否正确。")
-            } else {
-                AiCallResult(true, text)
+            val root = JSONObject(body)
+            val firstChoice = root.optJSONArray("choices")?.optJSONObject(0)
+            val finishReason = firstChoice?.optString("finish_reason").orEmpty()
+            val message = firstChoice?.optJSONObject("message")
+            val contentText = extractOpenAiText(message)
+            val reasoningText = message?.optString("reasoning_content").orEmpty().trim()
+
+            when {
+                contentText.isNotBlank() -> AiCallResult(true, contentText)
+                reasoningText.isNotBlank() && finishReason == "length" ->
+                    AiCallResult(false, "思考模型在推理阶段耗尽输出额度（finish_reason=length），请尝试更换非思考型模型（如 chat / flash 系列）。")
+                reasoningText.isNotBlank() -> AiCallResult(true, reasoningText)
+                else -> AiCallResult(false, "接口返回 HTTP $code 但正文为空（finish_reason=$finishReason），请确认协议类型和模型名称是否匹配。")
             }
         } catch (e: Exception) {
-            AiCallResult(false, "网络请求失败：${e.localizedMessage ?: e.javaClass.simpleName}")
+            AiCallResult(false, diagnoseNetworkException(e))
         } finally {
             conn?.disconnect()
+        }
+    }
+
+    private fun requestGeminiNative(
+        config: AiModelConfig,
+        systemPrompt: String,
+        userPrompt: String,
+        maxOutputTokens: Int
+    ): AiCallResult {
+        var conn: HttpURLConnection? = null
+        return try {
+            val endpoint = buildChatEndpointUrl(config.baseUrl, AiProtocolType.GEMINI_NATIVE, config.modelName)
+            val sep = if (endpoint.contains("?")) "&" else "?"
+            val urlWithKey = "$endpoint${sep}key=${URLEncoder.encode(config.apiKey.trim(), "UTF-8")}"
+
+            conn = (URL(urlWithKey).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 20000
+                readTimeout = 90000
+                doOutput = true
+                doInput = true
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            }
+
+            val payload = JSONObject().apply {
+                put(
+                    "systemInstruction",
+                    JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
+                )
+                put(
+                    "contents",
+                    JSONArray().put(
+                        JSONObject()
+                            .put("role", "user")
+                            .put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
+                    )
+                )
+                put(
+                    "generationConfig",
+                    JSONObject()
+                        .put("temperature", 0.6)
+                        .put("maxOutputTokens", maxOutputTokens)
+                )
+            }
+
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
+
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.let { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { r -> r.readText() } } ?: ""
+
+            if (code !in 200..299) {
+                return AiCallResult(false, diagnoseHttpError(code, body))
+            }
+
+            val root = JSONObject(body)
+            val candidate = root.optJSONArray("candidates")?.optJSONObject(0)
+            val finishReason = candidate?.optString("finishReason").orEmpty()
+            val parts = candidate?.optJSONObject("content")?.optJSONArray("parts")
+            val sb = StringBuilder()
+            if (parts != null) {
+                for (i in 0 until parts.length()) {
+                    val p = parts.optJSONObject(i) ?: continue
+                    if (p.optBoolean("thought", false)) continue
+                    val t = p.optString("text")
+                    if (t.isNotBlank()) sb.append(t)
+                }
+            }
+            val finalContent = sb.toString().trim()
+            when {
+                finalContent.isNotBlank() -> AiCallResult(true, finalContent)
+                finishReason == "MAX_TOKENS" ->
+                    AiCallResult(false, "模型思考消耗了全部输出额度（MAX_TOKENS），建议切换为 flash 系列模型。")
+                else -> AiCallResult(false, "Gemini 返回内容为空（finishReason=$finishReason），请点击「一键拉取可用模型」核对当前 Key 支持的模型名。")
+            }
+        } catch (e: Exception) {
+            AiCallResult(false, diagnoseNetworkException(e))
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun extractOpenAiText(message: JSONObject?): String {
+        if (message == null) return ""
+        val raw = message.opt("content")
+        return when (raw) {
+            is String -> raw.trim()
+            is JSONArray -> buildString {
+                for (i in 0 until raw.length()) {
+                    val part = raw.optJSONObject(i)
+                    val t = part?.optString("text").orEmpty()
+                    if (t.isNotBlank()) append(t)
+                }
+            }.trim()
+            else -> ""
+        }
+    }
+
+    private fun diagnoseHttpError(code: Int, body: String): String {
+        val rawMsg = try {
+            val obj = JSONObject(body)
+            obj.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
+                ?: obj.optString("message").takeIf { it.isNotBlank() }
+                ?: body.take(220)
+        } catch (_: Exception) {
+            body.take(220)
+        }
+
+        val hint = when (code) {
+            401 -> "API Key 无效或已过期（HTTP 401），请核对 Key 是否有多余空格。"
+            403 -> "无权访问该模型或地区受限（HTTP 403）。"
+            404 -> "接口地址或模型名称不存在（HTTP 404），请核对下方完整请求路径，或先点「拉取可用模型」。"
+            429 -> "请求过于频繁或账号额度已用尽（HTTP 429），请稍后再试或更换有额度的模型。"
+            in 500..599 -> "模型服务端暂时异常（HTTP $code），请稍后重试。"
+            else -> "请求失败（HTTP $code）。"
+        }
+        return if (rawMsg.isNotBlank()) "$hint\n详情：$rawMsg" else hint
+    }
+
+    private fun diagnoseNetworkException(e: Exception): String {
+        return when (e) {
+            is SocketTimeoutException -> "连接超时：请检查手机网络；如使用 OpenAI / Gemini 官方接口，国内环境需开启代理或改用 DeepSeek / 通义千问。"
+            is UnknownHostException -> "无法解析域名：请检查接口地址 (Base URL) 是否拼写正确，以及当前网络是否通畅。"
+            else -> "网络请求异常：${e.localizedMessage ?: e.javaClass.simpleName}"
         }
     }
 }

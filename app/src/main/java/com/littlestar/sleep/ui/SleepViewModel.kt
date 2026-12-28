@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.littlestar.sleep.data.AiModelConfig
+import com.littlestar.sleep.data.AiProtocolType
 import com.littlestar.sleep.data.AiProviderPreset
 import com.littlestar.sleep.data.AiReportRecord
 import com.littlestar.sleep.data.AppPreferences
@@ -14,24 +15,31 @@ import com.littlestar.sleep.data.BedtimeReminderSettings
 import com.littlestar.sleep.data.MorningReminderSettings
 import com.littlestar.sleep.data.NapEntry
 import com.littlestar.sleep.data.NightWakingEntry
+import com.littlestar.sleep.data.OngoingNapSession
 import com.littlestar.sleep.data.SleepExtrasCodec
 import com.littlestar.sleep.data.SleepRecord
 import com.littlestar.sleep.data.SleepRepository
+import com.littlestar.sleep.data.SoothingSession
 import com.littlestar.sleep.data.ThemeMode
 import com.littlestar.sleep.data.WakeUpStatus
 import com.littlestar.sleep.domain.AiSleepClient
+import com.littlestar.sleep.domain.FullBackupCodec
+import com.littlestar.sleep.domain.FullBackupPayload
 import com.littlestar.sleep.domain.OptimalSleepAnalysis
 import com.littlestar.sleep.domain.ReportExportResult
 import com.littlestar.sleep.domain.SleepAnalyzer
 import com.littlestar.sleep.domain.SleepReportShareGenerator
 import com.littlestar.sleep.domain.TimeUtils
-import com.littlestar.sleep.domain.WhiteNoisePlayer
+import com.littlestar.sleep.domain.WhiteNoiseManager
+import com.littlestar.sleep.domain.WhiteNoiseState
 import com.littlestar.sleep.domain.WhiteNoiseType
 import com.littlestar.sleep.reminder.NotificationHelper
 import com.littlestar.sleep.reminder.ReminderScheduler
 import com.littlestar.sleep.widget.SleepWidgetProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -43,6 +51,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
+import java.time.LocalTime
 
 enum class ChartRange(val days: Int, val label: String) {
     WEEK(7, "近一周"),
@@ -60,14 +69,8 @@ data class RecordEditorState(
     val selectedTags: Set<String> = emptySet(),
     val completedRituals: Set<String> = emptySet(),
     val note: String = "",
+    val excludeFromAnalysis: Boolean = false,
     val isExistingRecord: Boolean = false
-)
-
-data class WhiteNoiseUiState(
-    val isPlaying: Boolean = false,
-    val type: WhiteNoiseType = WhiteNoiseType.PINK,
-    val durationMinutes: Int = 15,
-    val remainingSeconds: Int = 0
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -78,6 +81,9 @@ class SleepViewModel(
 
     private val _themeMode = MutableStateFlow(AppPreferences.getThemeMode(appContext))
     val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
+
+    private val _ultraDarkNight = MutableStateFlow(AppPreferences.getUltraDarkNight(appContext))
+    val ultraDarkNight: StateFlow<Boolean> = _ultraDarkNight.asStateFlow()
 
     private val _activeBabyId = MutableStateFlow(AppPreferences.getActiveBabyId(appContext))
     val activeBabyId: StateFlow<Long> = _activeBabyId.asStateFlow()
@@ -120,11 +126,28 @@ class SleepViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
+    /** 最近一次记录过的白天午睡（用于「一键复用上次午睡」） */
+    val lastKnownNap: StateFlow<NapEntry?> = allRecords
+        .map { list -> list.firstOrNull { it.naps.isNotEmpty() }?.naps?.firstOrNull() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
     private val _editorState = MutableStateFlow(RecordEditorState())
     val editorState: StateFlow<RecordEditorState> = _editorState.asStateFlow()
 
+    private val _lastAutoSaveLabel = MutableStateFlow<String?>(null)
+    val lastAutoSaveLabel: StateFlow<String?> = _lastAutoSaveLabel.asStateFlow()
+
+    private val _soothingSession = MutableStateFlow(AppPreferences.getSoothingSession(appContext))
+    val soothingSession: StateFlow<SoothingSession?> = _soothingSession.asStateFlow()
+
+    private val _ongoingNapSession = MutableStateFlow(AppPreferences.getOngoingNapSession(appContext))
+    val ongoingNapSession: StateFlow<OngoingNapSession?> = _ongoingNapSession.asStateFlow()
+
     private val _chartRange = MutableStateFlow(ChartRange.WEEK)
     val chartRange: StateFlow<ChartRange> = _chartRange.asStateFlow()
+
+    private val _chartPageOffset = MutableStateFlow(0)
+    val chartPageOffset: StateFlow<Int> = _chartPageOffset.asStateFlow()
 
     private val _ritualSteps = MutableStateFlow(AppPreferences.getRitualSteps(appContext))
     val ritualSteps: StateFlow<List<String>> = _ritualSteps.asStateFlow()
@@ -150,12 +173,18 @@ class SleepViewModel(
     private val _aiTestStatus = MutableStateFlow<String?>(null)
     val aiTestStatus: StateFlow<String?> = _aiTestStatus.asStateFlow()
 
-    private val whiteNoisePlayer = WhiteNoisePlayer()
-    private val _whiteNoiseState = MutableStateFlow(WhiteNoiseUiState())
-    val whiteNoiseState: StateFlow<WhiteNoiseUiState> = _whiteNoiseState.asStateFlow()
+    private val _availableAiModels = MutableStateFlow<List<String>>(emptyList())
+    val availableAiModels: StateFlow<List<String>> = _availableAiModels.asStateFlow()
+
+    private val _aiModelsLoading = MutableStateFlow(false)
+    val aiModelsLoading: StateFlow<Boolean> = _aiModelsLoading.asStateFlow()
+
+    val whiteNoiseState: StateFlow<WhiteNoiseState> = WhiteNoiseManager.state
 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+
+    private var noteAutoSaveJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -168,7 +197,6 @@ class SleepViewModel(
             SleepWidgetProvider.updateAllWidgetsAsync(appContext)
         }
 
-        // 每次分析更新时同步晚间提醒
         viewModelScope.launch {
             analysis.collect { latest ->
                 val settings = _bedtimeReminder.value
@@ -182,7 +210,6 @@ class SleepViewModel(
             }
         }
 
-        // 初始化早晨提醒标签
         if (_morningReminder.value.enabled) {
             _nextMorningReminderLabel.value = ReminderScheduler.syncMorningSchedule(
                 context = appContext,
@@ -191,16 +218,12 @@ class SleepViewModel(
         }
     }
 
-    override fun onCleared() {
-        super.onCleared()
-        whiteNoisePlayer.stop()
-    }
-
     // ==================== 宝宝管理与切换 ====================
 
     fun switchBaby(babyId: Long) {
         _activeBabyId.value = babyId
         AppPreferences.setActiveBabyId(appContext, babyId)
+        _chartPageOffset.value = 0
         selectDate(_editorState.value.selectedDate)
         SleepWidgetProvider.updateAllWidgetsAsync(appContext)
         viewModelScope.launch {
@@ -257,11 +280,16 @@ class SleepViewModel(
         }
     }
 
-    // ==================== 主题与睡前仪式配置 ====================
+    // ==================== 外观主题与睡前仪式 ====================
 
     fun setThemeMode(mode: ThemeMode) {
         _themeMode.value = mode
         AppPreferences.setThemeMode(appContext, mode)
+    }
+
+    fun setUltraDarkNight(enabled: Boolean) {
+        _ultraDarkNight.value = enabled
+        AppPreferences.setUltraDarkNight(appContext, enabled)
     }
 
     fun updateRitualSteps(steps: List<String>) {
@@ -272,13 +300,14 @@ class SleepViewModel(
         _snackbarMessage.value = "睡前仪式清单已更新"
     }
 
-    // ==================== 每日记录编辑 ====================
+    // ==================== 每日记录编辑 + 自动静默保存 + 哄睡计时 + 午睡一键打卡 ====================
 
     fun selectDate(date: LocalDate) {
         viewModelScope.launch {
             val babyId = activeBaby.value?.id ?: _activeBabyId.value
             val dateStr = TimeUtils.formatDate(date)
             val existing = repository.getRecord(babyId, dateStr)
+            _lastAutoSaveLabel.value = null
             if (existing != null) {
                 _editorState.value = RecordEditorState(
                     selectedDate = date,
@@ -291,6 +320,7 @@ class SleepViewModel(
                     selectedTags = existing.bedtimeTagSet,
                     completedRituals = existing.completedRitualSet,
                     note = existing.note,
+                    excludeFromAnalysis = existing.excludeFromAnalysis,
                     isExistingRecord = true
                 )
             } else {
@@ -309,88 +339,14 @@ class SleepViewModel(
                     selectedTags = emptySet(),
                     completedRituals = emptySet(),
                     note = "",
+                    excludeFromAnalysis = false,
                     isExistingRecord = false
                 )
             }
         }
     }
 
-    fun updateBedtime(offsetMinutes: Int) {
-        val current = _editorState.value
-        _editorState.value = current.copy(
-            bedtimeMinutes = offsetMinutes,
-            sleepTimeMinutes = current.sleepTimeMinutes.coerceAtLeast(offsetMinutes)
-        )
-    }
-
-    fun updateSleepTime(offsetMinutes: Int) {
-        val current = _editorState.value
-        _editorState.value = current.copy(
-            sleepTimeMinutes = offsetMinutes.coerceAtLeast(current.bedtimeMinutes)
-        )
-    }
-
-    fun updateWakeUpTime(offsetMinutes: Int?) {
-        _editorState.value = _editorState.value.copy(wakeUpTimeMinutes = offsetMinutes)
-    }
-
-    fun updateWakeUpStatus(status: WakeUpStatus) {
-        _editorState.value = _editorState.value.copy(wakeUpStatus = status)
-    }
-
-    fun addNap(startDayMinutes: Int, endDayMinutes: Int) {
-        val current = _editorState.value
-        if (current.naps.size >= 3) {
-            _snackbarMessage.value = "单日最多添加 3 次白天小睡"
-            return
-        }
-        val entry = NapEntry(startDayMinutes, endDayMinutes.coerceAtLeast(startDayMinutes))
-        _editorState.value = current.copy(
-            naps = (current.naps + entry).sortedBy { it.startMinutes }
-        )
-    }
-
-    fun removeNap(index: Int) {
-        val current = _editorState.value
-        if (index in current.naps.indices) {
-            _editorState.value = current.copy(naps = current.naps.filterIndexed { i, _ -> i != index })
-        }
-    }
-
-    fun addNightWaking(offsetMinutes: Int, reason: String) {
-        val current = _editorState.value
-        val entry = NightWakingEntry(offsetMinutes, reason.ifBlank { "其他" })
-        _editorState.value = current.copy(
-            nightWakings = (current.nightWakings + entry).sortedBy { it.timeOffsetMinutes }
-        )
-    }
-
-    fun removeNightWaking(index: Int) {
-        val current = _editorState.value
-        if (index in current.nightWakings.indices) {
-            _editorState.value = current.copy(
-                nightWakings = current.nightWakings.filterIndexed { i, _ -> i != index }
-            )
-        }
-    }
-
-    fun toggleBedtimeTag(tag: String) {
-        val current = _editorState.value
-        val next = if (tag in current.selectedTags) current.selectedTags - tag else current.selectedTags + tag
-        _editorState.value = current.copy(selectedTags = next)
-    }
-
-    fun toggleRitualStep(step: String) {
-        val current = _editorState.value
-        val next = if (step in current.completedRituals) current.completedRituals - step else current.completedRituals + step
-        _editorState.value = current.copy(completedRituals = next)
-    }
-
-    fun updateNote(note: String) {
-        _editorState.value = _editorState.value.copy(note = note)
-    }
-
-    fun saveCurrentRecord() {
+    private fun persistEditorNow(toastText: String? = null) {
         val state = _editorState.value
         viewModelScope.launch {
             val babyId = activeBaby.value?.id ?: _activeBabyId.value
@@ -406,13 +362,200 @@ class SleepViewModel(
                 bedtimeTags = SleepExtrasCodec.encodeCsvSet(state.selectedTags),
                 completedRituals = SleepExtrasCodec.encodeCsvSet(state.completedRituals),
                 note = state.note.trim(),
+                excludeFromAnalysis = state.excludeFromAnalysis,
                 updatedAt = System.currentTimeMillis()
             )
             repository.saveRecord(record)
             _editorState.value = state.copy(isExistingRecord = true)
+            val now = LocalTime.now()
+            _lastAutoSaveLabel.value = "已自动保存 ${TimeUtils.formatClock(now.hour, now.minute)}"
             SleepWidgetProvider.updateAllWidgetsAsync(appContext)
-            _snackbarMessage.value = "已保存 ${TimeUtils.formatShortDate(state.selectedDate)} 的睡眠记录"
+            if (toastText != null) {
+                _snackbarMessage.value = toastText
+            }
         }
+    }
+
+    /** 一键点击「现在上床」：自动保存并启动「正在哄睡中」实时计时条 */
+    fun quickCheckInBedtimeNow() {
+        val nowOffset = TimeUtils.currentNightOffsetMinutes()
+        val targetDate = TimeUtils.currentSleepTargetDate()
+        val current = _editorState.value
+        val updatedState = if (current.selectedDate != targetDate) {
+            current.copy(
+                selectedDate = targetDate,
+                bedtimeMinutes = nowOffset,
+                sleepTimeMinutes = nowOffset
+            )
+        } else {
+            current.copy(
+                bedtimeMinutes = nowOffset,
+                sleepTimeMinutes = nowOffset
+            )
+        }
+        _editorState.value = updatedState
+
+        val babyId = activeBaby.value?.id ?: _activeBabyId.value
+        val session = SoothingSession(
+            babyId = babyId,
+            date = TimeUtils.formatDate(targetDate),
+            startMillis = System.currentTimeMillis()
+        )
+        AppPreferences.setSoothingSession(appContext, session)
+        _soothingSession.value = session
+        persistEditorNow("已记录上床时间 ${TimeUtils.formatOffsetMinutes(nowOffset)}，开始哄睡计时")
+    }
+
+    /** 一键点击「刚睡着」：自动结束哄睡计时并立即保存 */
+    fun quickCheckInSleepNow() {
+        val nowOffset = TimeUtils.currentNightOffsetMinutes()
+        val current = _editorState.value
+        _editorState.value = current.copy(
+            sleepTimeMinutes = nowOffset.coerceAtLeast(current.bedtimeMinutes)
+        )
+        AppPreferences.clearSoothingSession(appContext)
+        _soothingSession.value = null
+        val latency = (nowOffset - current.bedtimeMinutes).coerceAtLeast(0)
+        persistEditorNow("已自动保存入睡时间 ${TimeUtils.formatOffsetMinutes(nowOffset)}（入睡耗时 ${latency} 分钟）")
+    }
+
+    fun dismissSoothingSession() {
+        AppPreferences.clearSoothingSession(appContext)
+        _soothingSession.value = null
+    }
+
+    fun quickCheckInWakeUpNow() {
+        val nowMorning = TimeUtils.currentMorningOffsetMinutes()
+        _editorState.value = _editorState.value.copy(wakeUpTimeMinutes = nowMorning)
+        persistEditorNow("已自动保存起床时间 ${TimeUtils.formatOffsetMinutes(nowMorning)}")
+    }
+
+    fun updateBedtime(offsetMinutes: Int) {
+        val current = _editorState.value
+        _editorState.value = current.copy(
+            bedtimeMinutes = offsetMinutes,
+            sleepTimeMinutes = current.sleepTimeMinutes.coerceAtLeast(offsetMinutes)
+        )
+        persistEditorNow()
+    }
+
+    fun updateSleepTime(offsetMinutes: Int) {
+        val current = _editorState.value
+        _editorState.value = current.copy(
+            sleepTimeMinutes = offsetMinutes.coerceAtLeast(current.bedtimeMinutes)
+        )
+        persistEditorNow()
+    }
+
+    fun updateWakeUpTime(offsetMinutes: Int?) {
+        _editorState.value = _editorState.value.copy(wakeUpTimeMinutes = offsetMinutes)
+        persistEditorNow()
+    }
+
+    fun updateWakeUpStatus(status: WakeUpStatus) {
+        _editorState.value = _editorState.value.copy(wakeUpStatus = status)
+        persistEditorNow()
+    }
+
+    fun toggleExcludeFromAnalysis(excluded: Boolean) {
+        _editorState.value = _editorState.value.copy(excludeFromAnalysis = excluded)
+        persistEditorNow(if (excluded) "已标记为特殊日，将不拉偏最佳作息推算" else "已恢复参与最佳作息推算")
+    }
+
+    /** 一键「开始小睡 / 刚睡醒」实时打卡 */
+    fun toggleOngoingNapNow() {
+        val existing = _ongoingNapSession.value
+        val babyId = activeBaby.value?.id ?: _activeBabyId.value
+        val now = LocalTime.now()
+        val nowDayMin = TimeUtils.dayClockToMinutes(now.hour, now.minute)
+
+        if (existing != null && existing.babyId == babyId) {
+            // 结束当前小睡并写入当日记录
+            AppPreferences.clearOngoingNapSession(appContext)
+            _ongoingNapSession.value = null
+            val endMin = nowDayMin.coerceAtLeast(existing.startDayMinutes)
+            addNap(existing.startDayMinutes, endMin)
+            _snackbarMessage.value = "已自动记录本次小睡（${TimeUtils.formatDayMinutes(existing.startDayMinutes)}-${TimeUtils.formatDayMinutes(endMin)}）"
+        } else {
+            val session = OngoingNapSession(
+                babyId = babyId,
+                date = TimeUtils.formatDate(_editorState.value.selectedDate),
+                startDayMinutes = nowDayMin,
+                startMillis = System.currentTimeMillis()
+            )
+            AppPreferences.setOngoingNapSession(appContext, session)
+            _ongoingNapSession.value = session
+            _snackbarMessage.value = "已开始小睡计时（${TimeUtils.formatDayMinutes(nowDayMin)}），醒来后点「刚睡醒」自动入账"
+        }
+    }
+
+    fun addNap(startDayMinutes: Int, endDayMinutes: Int) {
+        val current = _editorState.value
+        if (current.naps.size >= 3) {
+            _snackbarMessage.value = "单日最多添加 3 次白天小睡"
+            return
+        }
+        val entry = NapEntry(startDayMinutes, endDayMinutes.coerceAtLeast(startDayMinutes))
+        _editorState.value = current.copy(
+            naps = (current.naps + entry).sortedBy { it.startMinutes }
+        )
+        persistEditorNow()
+    }
+
+    fun removeNap(index: Int) {
+        val current = _editorState.value
+        if (index in current.naps.indices) {
+            _editorState.value = current.copy(naps = current.naps.filterIndexed { i, _ -> i != index })
+            persistEditorNow()
+        }
+    }
+
+    fun addNightWaking(offsetMinutes: Int, reason: String) {
+        val current = _editorState.value
+        val entry = NightWakingEntry(offsetMinutes, reason.ifBlank { "其他" })
+        _editorState.value = current.copy(
+            nightWakings = (current.nightWakings + entry).sortedBy { it.timeOffsetMinutes }
+        )
+        persistEditorNow()
+    }
+
+    fun removeNightWaking(index: Int) {
+        val current = _editorState.value
+        if (index in current.nightWakings.indices) {
+            _editorState.value = current.copy(
+                nightWakings = current.nightWakings.filterIndexed { i, _ -> i != index }
+            )
+            persistEditorNow()
+        }
+    }
+
+    fun toggleBedtimeTag(tag: String) {
+        val current = _editorState.value
+        val next = if (tag in current.selectedTags) current.selectedTags - tag else current.selectedTags + tag
+        _editorState.value = current.copy(selectedTags = next)
+        persistEditorNow()
+    }
+
+    fun toggleRitualStep(step: String) {
+        val current = _editorState.value
+        val next = if (step in current.completedRituals) current.completedRituals - step else current.completedRituals + step
+        _editorState.value = current.copy(completedRituals = next)
+        persistEditorNow()
+    }
+
+    fun updateNote(note: String) {
+        _editorState.value = _editorState.value.copy(note = note)
+        // 输入备注防抖 600ms 后自动保存
+        noteAutoSaveJob?.cancel()
+        noteAutoSaveJob = viewModelScope.launch {
+            delay(600)
+            persistEditorNow()
+        }
+    }
+
+    fun saveCurrentRecord() {
+        noteAutoSaveJob?.cancel()
+        persistEditorNow("已保存 ${TimeUtils.formatShortDate(_editorState.value.selectedDate)} 的睡眠记录")
     }
 
     fun quickUpdateMorningStatus(record: SleepRecord, status: WakeUpStatus) {
@@ -454,63 +597,49 @@ class SleepViewModel(
 
     fun setChartRange(range: ChartRange) {
         _chartRange.value = range
+        _chartPageOffset.value = 0
     }
 
-    // ==================== 白噪音控制 [G] ====================
+    fun shiftChartPage(delta: Int) {
+        _chartPageOffset.value = (_chartPageOffset.value + delta).coerceAtLeast(0)
+    }
+
+    // ==================== 锁屏不断音前台服务白噪音控制 ====================
 
     fun selectWhiteNoiseType(type: WhiteNoiseType) {
-        val current = _whiteNoiseState.value
-        _whiteNoiseState.value = current.copy(type = type)
-        if (current.isPlaying) {
-            startWhiteNoise(type, current.durationMinutes)
-        }
+        WhiteNoiseManager.selectType(appContext, type)
     }
 
     fun selectWhiteNoiseDuration(minutes: Int) {
-        val current = _whiteNoiseState.value
-        _whiteNoiseState.value = current.copy(durationMinutes = minutes)
-        if (current.isPlaying) {
-            startWhiteNoise(current.type, minutes)
-        }
+        WhiteNoiseManager.selectDuration(appContext, minutes)
     }
 
     fun toggleWhiteNoise() {
-        val current = _whiteNoiseState.value
+        val current = WhiteNoiseManager.state.value
         if (current.isPlaying) {
-            whiteNoisePlayer.stop()
-            _whiteNoiseState.value = current.copy(isPlaying = false, remainingSeconds = 0)
+            WhiteNoiseManager.stop(appContext)
         } else {
-            startWhiteNoise(current.type, current.durationMinutes)
+            WhiteNoiseManager.start(appContext, current.type, current.durationMinutes)
+            _snackbarMessage.value = "白噪音已在后台媒体服务启动，锁屏后持续播放"
         }
     }
 
-    private fun startWhiteNoise(type: WhiteNoiseType, minutes: Int) {
-        _whiteNoiseState.value = WhiteNoiseUiState(
-            isPlaying = true,
-            type = type,
-            durationMinutes = minutes,
-            remainingSeconds = minutes * 60
-        )
-        whiteNoisePlayer.start(
-            type = type,
-            durationMinutes = minutes,
-            onTickRemainingSeconds = { sec ->
-                _whiteNoiseState.value = _whiteNoiseState.value.copy(remainingSeconds = sec)
-            },
-            onFinished = {
-                _whiteNoiseState.value = _whiteNoiseState.value.copy(isPlaying = false, remainingSeconds = 0)
-            }
-        )
-    }
-
-    // ==================== AI 模型配置与分析 ====================
+    // ==================== AI 双协议配置、拉取模型与报告生成 ====================
 
     fun applyAiPreset(preset: AiProviderPreset) {
         val updated = _aiConfig.value.copy(
             presetId = preset.id,
+            protocolId = preset.protocol.id,
             baseUrl = preset.defaultBaseUrl,
             modelName = preset.defaultModel
         )
+        _aiConfig.value = updated
+        _availableAiModels.value = emptyList()
+        AppPreferences.setAiConfig(appContext, updated)
+    }
+
+    fun updateAiProtocol(protocol: AiProtocolType) {
+        val updated = _aiConfig.value.copy(protocolId = protocol.id)
         _aiConfig.value = updated
         AppPreferences.setAiConfig(appContext, updated)
     }
@@ -519,6 +648,23 @@ class SleepViewModel(
         _aiConfig.value = config
         AppPreferences.setAiConfig(appContext, config)
         _snackbarMessage.value = "AI 模型配置已保存在本地"
+    }
+
+    fun fetchAvailableAiModels(config: AiModelConfig) {
+        saveAiConfig(config)
+        viewModelScope.launch {
+            _aiModelsLoading.value = true
+            _aiTestStatus.value = "正在拉取当前接口可用模型列表..."
+            val res = AiSleepClient.fetchAvailableModels(config)
+            _aiModelsLoading.value = false
+            if (res.success) {
+                _availableAiModels.value = res.models
+                _aiTestStatus.value = "${res.message}，点击下方模型名即可直接选用。"
+            } else {
+                _availableAiModels.value = emptyList()
+                _aiTestStatus.value = res.message
+            }
+        }
     }
 
     fun testAiConnection(config: AiModelConfig) {
@@ -579,7 +725,7 @@ class SleepViewModel(
         }
     }
 
-    // ==================== 睡前提醒与早晨打卡通知 ====================
+    // ==================== 睡前与早晨提醒 ====================
 
     fun updateBedtimeReminder(transform: (BedtimeReminderSettings) -> BedtimeReminderSettings) {
         val updated = transform(_bedtimeReminder.value)
@@ -637,7 +783,7 @@ class SleepViewModel(
         _snackbarMessage.value = if (sent) "已发送早晨一键打卡测试通知，下拉通知栏可点选状态" else "请先开启系统通知权限"
     }
 
-    // ==================== 周报长图分享 [H] ====================
+    // ==================== 周报长图分享 ====================
 
     fun exportWeeklyReportImage(onReady: (ReportExportResult) -> Unit) {
         val baby = activeBaby.value ?: return
@@ -661,17 +807,68 @@ class SleepViewModel(
         }
     }
 
+    // ==================== JSON 完整备份恢复（换机/升级无损迁移，不含 API Key） ====================
+
+    suspend fun buildFullBackupJson(): String = withContext(Dispatchers.IO) {
+        val payload = FullBackupPayload(
+            babies = repository.getAllBabiesOnce(),
+            records = repository.getAllRecordsGlobalOnce(),
+            aiReports = repository.getAllAiReportsGlobalOnce(),
+            ritualSteps = _ritualSteps.value,
+            themeMode = _themeMode.value,
+            ultraDarkNight = _ultraDarkNight.value,
+            bedtimeReminder = _bedtimeReminder.value,
+            morningReminder = _morningReminder.value
+        )
+        FullBackupCodec.encode(payload)
+    }
+
+    fun restoreFullBackupJson(rawJson: String) {
+        viewModelScope.launch {
+            try {
+                val payload = withContext(Dispatchers.IO) { FullBackupCodec.decode(rawJson) }
+                if (payload.babies.isNotEmpty()) {
+                    repository.insertBabies(payload.babies)
+                }
+                if (payload.records.isNotEmpty()) {
+                    repository.saveRecords(payload.records)
+                }
+                if (payload.aiReports.isNotEmpty()) {
+                    repository.saveAiReports(payload.aiReports)
+                }
+                if (payload.ritualSteps.isNotEmpty()) {
+                    _ritualSteps.value = payload.ritualSteps
+                    AppPreferences.setRitualSteps(appContext, payload.ritualSteps)
+                }
+                setThemeMode(payload.themeMode)
+                setUltraDarkNight(payload.ultraDarkNight)
+                updateBedtimeReminder { payload.bedtimeReminder }
+                updateMorningReminder { payload.morningReminder }
+
+                val activeId = payload.babies.firstOrNull()?.id ?: _activeBabyId.value
+                _activeBabyId.value = activeId
+                AppPreferences.setActiveBabyId(appContext, activeId)
+                selectDate(TimeUtils.currentSleepTargetDate())
+                SleepWidgetProvider.updateAllWidgetsAsync(appContext)
+                _snackbarMessage.value = "完整备份恢复成功：${payload.babies.size} 个宝宝、${payload.records.size} 条睡眠记录、${payload.aiReports.size} 份 AI 报告"
+            } catch (e: Exception) {
+                _snackbarMessage.value = "恢复失败：${e.localizedMessage ?: "备份文件格式无效"}"
+            }
+        }
+    }
+
     // ==================== CSV 备份与兼容恢复 ====================
 
     fun buildCsvContent(): String {
-        val header = "日期,上床时间,入睡时间,入睡耗时(分钟),起床时间,总睡眠(分钟),起床状态,备注,白天小睡,夜醒记录,睡前标签"
+        val header = "日期,上床时间,入睡时间,入睡耗时(分钟),起床时间,总睡眠(分钟),起床状态,备注,白天小睡,夜醒记录,睡前标签,特殊日"
         val rows = allRecords.value.sortedBy { it.date }.map { r ->
             val bed = TimeUtils.formatOffsetMinutes(r.bedtimeMinutes)
             val sleep = TimeUtils.formatOffsetMinutes(r.sleepTimeMinutes)
             val wake = r.wakeUpTimeMinutes?.let { TimeUtils.formatOffsetMinutes(it) } ?: ""
             val total = r.total24hSleepMinutes?.toString() ?: r.totalNightSleepMinutes?.toString() ?: ""
             val safeNote = r.note.replace(",", "，").replace("\r", " ").replace("\n", " ")
-            "${r.date},$bed,$sleep,${r.sleepLatencyMinutes},$wake,$total,${r.wakeUpStatus.label},$safeNote,${r.napsSerialized},${r.nightWakingsSerialized},${r.bedtimeTags}"
+            val special = if (r.excludeFromAnalysis) "是" else "否"
+            "${r.date},$bed,$sleep,${r.sleepLatencyMinutes},$wake,$total,${r.wakeUpStatus.label},$safeNote,${r.napsSerialized},${r.nightWakingsSerialized},${r.bedtimeTags},$special"
         }
         return (listOf(header) + rows).joinToString("\n")
     }
@@ -704,6 +901,7 @@ class SleepViewModel(
                     statusStr.contains("明显") || statusStr.contains("起床气") -> WakeUpStatus.HEAVY_RELUCTANCE.code
                     else -> WakeUpStatus.PENDING.code
                 }
+                val excludeFlag = cols.getOrNull(11)?.trim()?.let { it == "是" || it.equals("true", true) } ?: false
                 importedList.add(
                     SleepRecord(
                         babyId = babyId,
@@ -715,7 +913,8 @@ class SleepViewModel(
                         note = cols.getOrNull(7)?.trim() ?: "",
                         napsSerialized = cols.getOrNull(8)?.trim() ?: "",
                         nightWakingsSerialized = cols.getOrNull(9)?.trim() ?: "",
-                        bedtimeTags = cols.getOrNull(10)?.trim() ?: ""
+                        bedtimeTags = cols.getOrNull(10)?.trim() ?: "",
+                        excludeFromAnalysis = excludeFlag
                     )
                 )
             }

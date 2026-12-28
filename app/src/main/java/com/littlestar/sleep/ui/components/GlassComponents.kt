@@ -53,7 +53,10 @@ fun CartoonGlassBackground(
         Canvas(modifier = canvasModifier) {
             val w = size.width
             val h = size.height
-            if (glass.isDark) {
+            if (glass.isUltraDark) {
+                drawCircle(Color(0x18312E81), radius = w * 0.36f, center = Offset(w * 0.16f, h * 0.14f))
+                drawCircle(Color(0x14581C87), radius = w * 0.32f, center = Offset(w * 0.85f, h * 0.78f))
+            } else if (glass.isDark) {
                 drawCircle(Color(0x554F46E5), radius = w * 0.42f, center = Offset(w * 0.14f, h * 0.12f))
                 drawCircle(Color(0x44EC4899), radius = w * 0.36f, center = Offset(w * 0.88f, h * 0.34f))
                 drawCircle(Color(0x4406B6D4), radius = w * 0.40f, center = Offset(w * 0.20f, h * 0.78f))
@@ -70,7 +73,10 @@ fun CartoonGlassBackground(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            if (glass.isDark) {
+            if (glass.isUltraDark) {
+                drawCircle(Color(0x18312E81), radius = w * 0.36f, center = Offset(w * 0.16f, h * 0.14f))
+                drawCircle(Color(0x14581C87), radius = w * 0.32f, center = Offset(w * 0.85f, h * 0.78f))
+            } else if (glass.isDark) {
                 val starColor = Color(0x66FFF8DC)
                 listOf(
                     Offset(w * 0.12f, h * 0.08f) to 3.5f,

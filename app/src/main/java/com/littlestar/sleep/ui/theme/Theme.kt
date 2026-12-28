@@ -12,6 +12,7 @@ import com.littlestar.sleep.data.ThemeMode
 
 data class GlassColors(
     val isDark: Boolean,
+    val isUltraDark: Boolean,
     val bgTop: Color,
     val bgMid: Color,
     val bgBottom: Color,
@@ -28,12 +29,11 @@ data class GlassColors(
     val pendingBg: Color
 )
 
-val LocalGlassColors = staticCompositionLocalOf {
-    DayGlassColors
-}
+val LocalGlassColors = staticCompositionLocalOf { DayGlassColors }
 
 private val DayGlassColors = GlassColors(
     isDark = false,
+    isUltraDark = false,
     bgTop = CartoonDayBgTop,
     bgMid = CartoonDayBgMid,
     bgBottom = CartoonDayBgBottom,
@@ -52,6 +52,7 @@ private val DayGlassColors = GlassColors(
 
 private val NightGlassColors = GlassColors(
     isDark = true,
+    isUltraDark = false,
     bgTop = CartoonNightBgTop,
     bgMid = CartoonNightBgMid,
     bgBottom = CartoonNightBgBottom,
@@ -66,6 +67,26 @@ private val NightGlassColors = GlassColors(
     mildBg = StatusMildBgNight,
     heavyBg = StatusHeavyBgNight,
     pendingBg = StatusPendingBgNight
+)
+
+/** 卧室极暗护眼模式（深邃低亮度 OLED 友好色，半夜单手打卡绝不刺眼） */
+private val UltraDarkGlassColors = GlassColors(
+    isDark = true,
+    isUltraDark = true,
+    bgTop = Color(0xFF06070D),
+    bgMid = Color(0xFF0A0C16),
+    bgBottom = Color(0xFF07080F),
+    glassFillTop = Color(0x16FFFFFF),
+    glassFillBottom = Color(0x0DFFFFFF),
+    glassBorder = Color(0x22FFFFFF),
+    navBarFill = Color(0xE60D0F1B),
+    textPrimary = Color(0xFFC5CBE0),
+    textSecondary = Color(0xFF7D85A3),
+    chipSurface = Color(0x20818CF8),
+    refreshedBg = Color(0x222E9E5B),
+    mildBg = Color(0x22F59E0B),
+    heavyBg = Color(0x22EF476F),
+    pendingBg = Color(0x227C85A2)
 )
 
 private val DayMaterialScheme = lightColorScheme(
@@ -104,9 +125,28 @@ private val NightMaterialScheme = darkColorScheme(
     onSurfaceVariant = Color(0xFFB4BCD9)
 )
 
+private val UltraDarkMaterialScheme = darkColorScheme(
+    primary = Color(0xFF818CF8),
+    onPrimary = Color(0xFF0A0C16),
+    primaryContainer = Color(0xFF1A1E38),
+    onPrimaryContainer = Color(0xFFC5CBE0),
+    secondary = Color(0xFFD47B96),
+    onSecondary = Color(0xFF1A0A10),
+    secondaryContainer = Color(0xFF2A1822),
+    onSecondaryContainer = Color(0xFFD8B4C2),
+    tertiary = Color(0xFF4CA69A),
+    background = Color(0xFF080A12),
+    onBackground = Color(0xFFC5CBE0),
+    surface = Color(0xFF111424),
+    onSurface = Color(0xFFC5CBE0),
+    surfaceVariant = Color(0xFF181C30),
+    onSurfaceVariant = Color(0xFF7D85A3)
+)
+
 @Composable
 fun LittleStarSleepTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
+    ultraDarkNight: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val useDark = when (themeMode) {
@@ -114,8 +154,16 @@ fun LittleStarSleepTheme(
         ThemeMode.DAY -> false
         ThemeMode.NIGHT -> true
     }
-    val glassColors = if (useDark) NightGlassColors else DayGlassColors
-    val scheme = if (useDark) NightMaterialScheme else DayMaterialScheme
+    val glassColors = when {
+        !useDark -> DayGlassColors
+        ultraDarkNight -> UltraDarkGlassColors
+        else -> NightGlassColors
+    }
+    val scheme = when {
+        !useDark -> DayMaterialScheme
+        ultraDarkNight -> UltraDarkMaterialScheme
+        else -> NightMaterialScheme
+    }
 
     CompositionLocalProvider(LocalGlassColors provides glassColors) {
         MaterialTheme(

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- AI 模型分析所需网络权限（仅在用户手动触发测试/分析时访问用户配置的接口） -->
+    <!-- AI 模型分析所需网络权限（仅在用户手动触发测试/拉取模型/分析时访问用户配置的接口） -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Android 13+ 通知权限 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -9,6 +9,9 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <!-- 开机/时间变更后恢复提醒与小组件 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 锁屏不断音白噪音前台媒体播放服务权限 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
     <application
         android:name=".SleepApplication"
@@ -33,7 +36,7 @@
             </intent-filter>
         </activity>
 
-        <!-- 华为鸿蒙/安卓小组件无感中转打卡 Activity（彻底绕过后台广播拦截） -->
+        <!-- 华为鸿蒙/安卓小组件无感中转打卡 Activity -->
         <activity
             android:name=".widget.WidgetActionActivity"
             android:excludeFromRecents="true"
@@ -41,6 +44,12 @@
             android:noHistory="true"
             android:taskAffinity=""
             android:theme="@style/Theme.LittleStarSleep.Transparent" />
+
+        <!-- 锁屏不断音离线白噪音前台媒体服务 -->
+        <service
+            android:name=".domain.WhiteNoiseService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
 
         <!-- 分享睡眠周报长图 FileProvider -->
         <provider

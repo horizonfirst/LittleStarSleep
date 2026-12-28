@@ -68,10 +68,10 @@ fun WheelTimePickerDialog(
                 .clip(RoundedCornerShape(28.dp))
                 .background(
                     brush = Brush.verticalGradient(
-                        colors = listOf(glass.glassFillTop, glass.glassFillBottom)
+                        colors = listOf(glass.dialogFillTop, glass.dialogFillBottom)
                     )
                 )
-                .border(1.2.dp, glass.glassBorder, RoundedCornerShape(28.dp))
+                .border(1.2.dp, glass.dialogBorder, RoundedCornerShape(28.dp))
                 .padding(20.dp)
         ) {
             Column(

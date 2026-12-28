@@ -532,7 +532,7 @@ private fun ProfileMainContent(
             icon = Icons.Default.Info,
             title = "关于小星眠与法律声明",
             subtitle = "版本介绍 · 本地隐私承诺 · 健康免责声明",
-            statusText = "v2.2.0",
+            statusText = "v2.2.1",
             onClick = { onNavigateSubPage(ProfileSubPage.ABOUT) }
         )
     }
@@ -1221,9 +1221,9 @@ private fun RitualsSubPage(
 private fun AboutLegalSubPage() {
     val glass = LocalGlassColors.current
     GlassCard {
-        Text("小星眠 · LittleStarSleep v2.2.0", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
+        Text("小星眠 · LittleStarSleep v2.2.1", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
         Spacer(Modifier.height(4.dp))
-        Text("版本代号：Build 6 · 多宝宝家庭离线睡眠追踪与 AI 作息助手", fontSize = 12.sp, color = glass.textSecondary)
+        Text("版本代号：Build 7 · 多宝宝家庭离线睡眠追踪与 AI 作息助手", fontSize = 12.sp, color = glass.textSecondary)
         HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = glass.glassBorder)
 
         Text("一、隐私与本地数据声明", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = glass.textPrimary)
@@ -1301,10 +1301,10 @@ private fun BabyEditorDialog(
                 .clip(shape)
                 .background(
                     brush = Brush.verticalGradient(
-                        colors = listOf(glass.glassFillTop, glass.glassFillBottom)
+                        colors = listOf(glass.dialogFillTop, glass.dialogFillBottom)
                     )
                 )
-                .border(1.2.dp, glass.glassBorder, shape)
+                .border(1.2.dp, glass.dialogBorder, shape)
         ) {
             Column(
                 modifier = Modifier

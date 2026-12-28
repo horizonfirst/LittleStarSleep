@@ -66,7 +66,7 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: LittleStarSleep-v2.2-debug-apk
+          name: LittleStarSleep-v2.2.1-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload Temp Keystore (配置完 Secrets 后请手动删除)

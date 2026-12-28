@@ -1,4 +1,4 @@
-# 小星眠 (LittleStarSleep v2.2) — 宝宝睡眠追踪、白天小睡分析与双协议 AI 育儿顾问
+# 小星眠 (LittleStarSleep v2.2.1) — 宝宝睡眠追踪、白天小睡分析与双协议 AI 育儿顾问
 
 专为多宝宝家庭打造的本地离线安卓应用，采用**卡通奶油渐变 + 毛玻璃**设计，全页面零左右滑动，支持日夜、跟随系统与卧室极暗护眼模式。
 
@@ -25,4 +25,8 @@
 
 ## 云端编译 APK（GitHub Actions）
 
-将解压后 `LittleStarSleep` 文件夹内的所有文件上传至 GitHub 仓库根目录（含 `.github/workflows/build-apk.yml`），在 **Actions → Build Android APK** 等待完成，从底部 **Artifacts** 下载 **`LittleStarSleep-v2.2-debug-apk`** 解压安装即可。
+将解压后 `LittleStarSleep` 文件夹内的所有文件上传至 GitHub 仓库根目录（含 `.github/workflows/build-apk.yml`），在 **Actions → Build Android APK** 等待完成，从底部 **Artifacts** 下载 **`LittleStarSleep-v2.2.1-debug-apk`** 解压安装即可。
+
+## v2.2.1 视觉细节修复
+- 修复编辑/添加宝宝档案弹窗及拨码时间选择弹窗在夜晚/极暗/白天模式下背景过透、导致与底层页面文字重叠的问题：在 `Theme.kt` 中为弹窗新增独立高不透明度磨砂配色（`dialogFillTop / dialogFillBottom / dialogBorder`），兼顾磨砂层次感与清晰可读性。
+- 递增 `versionCode = 7`，配合 GitHub Secrets 固定签名可直接覆盖安装。

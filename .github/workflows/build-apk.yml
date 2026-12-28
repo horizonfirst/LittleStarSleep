@@ -54,7 +54,8 @@ jobs:
         run: gradle assembleDebug --stacktrace
 
       - name: Print APK Signing SHA-256
-        run: "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
+        run: |
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
 
       - name: Export Keystore Once If Secret Missing
         if: steps.keystore.outputs.has_secret != 'true'

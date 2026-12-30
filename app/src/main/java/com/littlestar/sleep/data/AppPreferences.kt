@@ -2,6 +2,10 @@ package com.littlestar.sleep.data
 
 import android.content.Context
 import com.littlestar.sleep.domain.TimeUtils
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URI
+import java.util.UUID
 
 enum class ThemeMode(val code: Int, val label: String) {
     SYSTEM(0, "跟随系统"),
@@ -14,7 +18,7 @@ enum class ThemeMode(val code: Int, val label: String) {
 }
 
 enum class AiProtocolType(val id: String, val label: String, val desc: String) {
-    OPENAI_COMPAT("openai_compat", "OpenAI 兼容", "适用于 DeepSeek / 千问 / 硅基 / OpenAI / 中转"),
+    OPENAI_COMPAT("openai_compat", "OpenAI 兼容", "适用于 DeepSeek / OpenAI / 自定义中转"),
     GEMINI_NATIVE("gemini_native", "Gemini 原生", "适用于 Google AI Studio 官方原生端点");
 
     companion object {
@@ -23,6 +27,10 @@ enum class AiProtocolType(val id: String, val label: String, val desc: String) {
     }
 }
 
+/**
+ * 快捷新建模板（精简 4 套：DeepSeek 官方 / OpenAI / Google Gemini / 自定义中转）
+ * 仅用于新建配置时预填默认值，绝不覆盖用户已保存的任意模型档案。
+ */
 enum class AiProviderPreset(
     val id: String,
     val label: String,
@@ -34,77 +42,174 @@ enum class AiProviderPreset(
 ) {
     DEEPSEEK(
         id = "deepseek",
-        label = "DeepSeek",
-        shortBadge = "国内直连推荐",
+        label = "DeepSeek 官方",
+        shortBadge = "直连满血",
         protocol = AiProtocolType.OPENAI_COMPAT,
         defaultBaseUrl = "https://api.deepseek.com",
         defaultModel = "deepseek-chat",
-        hint = "国内手机可直连，性价比高（支持 deepseek-chat / deepseek-reasoner）"
-    ),
-    QWEN(
-        id = "qwen",
-        label = "通义千问",
-        shortBadge = "国内直连稳定",
-        protocol = AiProtocolType.OPENAI_COMPAT,
-        defaultBaseUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        defaultModel = "qwen-plus",
-        hint = "阿里云百炼 OpenAI 兼容端点，国内直连"
-    ),
-    SILICONFLOW(
-        id = "siliconflow",
-        label = "硅基流动",
-        shortBadge = "国内多模型",
-        protocol = AiProtocolType.OPENAI_COMPAT,
-        defaultBaseUrl = "https://api.siliconflow.cn/v1",
-        defaultModel = "Qwen/Qwen2.5-72B-Instruct",
-        hint = "国内直连聚合平台，支持一键拉取免费/付费模型列表"
-    ),
-    GEMINI(
-        id = "gemini",
-        label = "Gemini 原生",
-        shortBadge = "需科学网络",
-        protocol = AiProtocolType.GEMINI_NATIVE,
-        defaultBaseUrl = "https://generativelanguage.googleapis.com",
-        defaultModel = "gemini-2.5-flash",
-        hint = "Google 原生协议（无代理环境可能超时，可一键拉取当前 Key 可用模型）"
+        hint = "国内手机可直连，支持 deepseek-chat / deepseek-reasoner"
     ),
     OPENAI(
         id = "openai",
-        label = "OpenAI 官方",
-        shortBadge = "需科学网络",
+        label = "OpenAI",
+        shortBadge = "GPT系列",
         protocol = AiProtocolType.OPENAI_COMPAT,
         defaultBaseUrl = "https://api.openai.com/v1",
         defaultModel = "gpt-4o-mini",
         hint = "OpenAI 官方接口（填 sk-...，无代理环境可能超时）"
     ),
+    GEMINI(
+        id = "gemini",
+        label = "Google Gemini",
+        shortBadge = "大上下文",
+        protocol = AiProtocolType.GEMINI_NATIVE,
+        defaultBaseUrl = "https://generativelanguage.googleapis.com",
+        defaultModel = "gemini-2.5-flash",
+        hint = "Google 原生协议，支持一键拉取当前 Key 可用模型列表"
+    ),
     CUSTOM(
         id = "custom",
         label = "自定义中转",
-        shortBadge = "New API 等",
+        shortBadge = "中转代理",
         protocol = AiProtocolType.OPENAI_COMPAT,
         defaultBaseUrl = "https://your-api.example.com/v1",
         defaultModel = "gpt-4o-mini",
-        hint = "支持任意 OpenAI 兼容或 Gemini 原生中转站，按上方协议自由切换"
+        hint = "支持 New API / One API 等任意兼容中转站，按上方协议自由切换"
     );
 
     companion object {
-        fun fromId(id: String): AiProviderPreset = entries.firstOrNull { it.id == id } ?: DEEPSEEK
+        fun fromId(id: String): AiProviderPreset = when (id) {
+            "deepseek" -> DEEPSEEK
+            "openai" -> OPENAI
+            "gemini" -> GEMINI
+            else -> CUSTOM
+        }
     }
 }
 
-data class AiModelConfig(
+/**
+ * 独立 AI 模型配置档案（CC-Switch 风格多配置管理，每个档案拥有完全独立的地址、密钥、模型名与测试状态）
+ */
+data class AiModelProfile(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
     val presetId: String = AiProviderPreset.DEEPSEEK.id,
     val protocolId: String = AiProviderPreset.DEEPSEEK.protocol.id,
     val baseUrl: String = AiProviderPreset.DEEPSEEK.defaultBaseUrl,
     val apiKey: String = "",
     val modelName: String = AiProviderPreset.DEEPSEEK.defaultModel,
-    val customPrompt: String = ""
+    val customPrompt: String = "",
+    val lastTestSuccess: Boolean? = null, // null = 待测试, true = 连通正常, false = 失败
+    val lastLatencyMs: Long? = null,
+    val lastTestMessage: String = ""
 ) {
     val protocol: AiProtocolType
         get() = AiProtocolType.fromId(protocolId)
 
     val isConfigured: Boolean
         get() = baseUrl.isNotBlank() && apiKey.isNotBlank() && modelName.isNotBlank()
+
+    fun maskedApiKey(): String = AiProfileCodec.maskApiKey(apiKey)
+
+    fun displayHost(): String = AiProfileCodec.extractHost(baseUrl)
+
+    companion object {
+        fun fromPreset(preset: AiProviderPreset): AiModelProfile = AiModelProfile(
+            id = UUID.randomUUID().toString(),
+            name = preset.label,
+            presetId = preset.id,
+            protocolId = preset.protocol.id,
+            baseUrl = preset.defaultBaseUrl,
+            apiKey = "",
+            modelName = preset.defaultModel,
+            customPrompt = ""
+        )
+    }
+}
+
+object AiProfileCodec {
+
+    fun encodeList(profiles: List<AiModelProfile>): String {
+        val arr = JSONArray()
+        profiles.forEach { p ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", p.id)
+                    put("name", p.name)
+                    put("presetId", p.presetId)
+                    put("protocolId", p.protocolId)
+                    put("baseUrl", p.baseUrl)
+                    put("apiKey", p.apiKey)
+                    put("modelName", p.modelName)
+                    put("customPrompt", p.customPrompt)
+                    if (p.lastTestSuccess != null) put("lastTestSuccess", p.lastTestSuccess)
+                    if (p.lastLatencyMs != null) put("lastLatencyMs", p.lastLatencyMs)
+                    put("lastTestMessage", p.lastTestMessage)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    fun decodeList(rawJson: String?): List<AiModelProfile> {
+        if (rawJson.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(rawJson)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id").ifBlank { UUID.randomUUID().toString() }
+                    val presetId = o.optString("presetId", AiProviderPreset.CUSTOM.id)
+                    val preset = AiProviderPreset.fromId(presetId)
+                    val protocolId = o.optString("protocolId", preset.protocol.id)
+                    val lastSuccess = if (o.has("lastTestSuccess") && !o.isNull("lastTestSuccess")) {
+                        o.optBoolean("lastTestSuccess")
+                    } else null
+                    val lastLatency = if (o.has("lastLatencyMs") && !o.isNull("lastLatencyMs")) {
+                        o.optLong("lastLatencyMs")
+                    } else null
+
+                    add(
+                        AiModelProfile(
+                            id = id,
+                            name = o.optString("name", preset.label).ifBlank { preset.label },
+                            presetId = preset.id,
+                            protocolId = protocolId,
+                            baseUrl = o.optString("baseUrl", preset.defaultBaseUrl),
+                            apiKey = o.optString("apiKey", ""),
+                            modelName = o.optString("modelName", preset.defaultModel),
+                            customPrompt = o.optString("customPrompt", ""),
+                            lastTestSuccess = lastSuccess,
+                            lastLatencyMs = lastLatency,
+                            lastTestMessage = o.optString("lastTestMessage", "")
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun maskApiKey(key: String): String {
+        val clean = key.trim()
+        if (clean.isEmpty()) return "未填写密钥"
+        if (clean.length <= 8) return "${clean.take(2)}••••${clean.takeLast(2)}"
+        val prefix = if (clean.startsWith("sk-")) clean.take(5) else clean.take(4)
+        val suffix = clean.takeLast(4)
+        return "$prefix••••••••$suffix"
+    }
+
+    fun extractHost(baseUrl: String): String {
+        val trimmed = baseUrl.trim()
+        if (trimmed.isEmpty()) return "未填地址"
+        return try {
+            val uri = URI(trimmed)
+            uri.host?.takeIf { it.isNotBlank() } ?: trimmed.removePrefix("https://").removePrefix("http://").substringBefore("/")
+        } catch (_: Exception) {
+            trimmed.removePrefix("https://").removePrefix("http://").substringBefore("/")
+        }
+    }
 }
 
 data class BedtimeReminderSettings(
@@ -166,12 +271,17 @@ object AppPreferences {
     private const val KEY_MORN_REM_HOUR = "morn_rem_hour"
     private const val KEY_MORN_REM_MIN = "morn_rem_min"
 
-    private const val KEY_AI_PRESET = "ai_preset"
-    private const val KEY_AI_PROTOCOL = "ai_protocol"
-    private const val KEY_AI_BASE_URL = "ai_base_url"
-    private const val KEY_AI_API_KEY = "ai_api_key"
-    private const val KEY_AI_MODEL = "ai_model"
-    private const val KEY_AI_PROMPT = "ai_custom_prompt"
+    // Legacy v2.2 single-slot AI keys (for lossless upgrade migration)
+    private const val KEY_LEGACY_AI_PRESET = "ai_preset"
+    private const val KEY_LEGACY_AI_PROTOCOL = "ai_protocol"
+    private const val KEY_LEGACY_AI_BASE_URL = "ai_base_url"
+    private const val KEY_LEGACY_AI_API_KEY = "ai_api_key"
+    private const val KEY_LEGACY_AI_MODEL = "ai_model"
+    private const val KEY_LEGACY_AI_PROMPT = "ai_custom_prompt"
+
+    // v2.3 Multi-profile AI keys
+    private const val KEY_AI_PROFILES_JSON = "ai_profiles_v23_json"
+    private const val KEY_ACTIVE_AI_PROFILE_ID = "ai_active_profile_v23_id"
 
     private const val KEY_SOOTHING_BABY_ID = "soothing_baby_id"
     private const val KEY_SOOTHING_DATE = "soothing_date"
@@ -255,37 +365,69 @@ object AppPreferences {
             .apply()
     }
 
-    fun getAiConfig(context: Context): AiModelConfig {
+    /**
+     * 读取多 AI 模型配置档案列表（自动无损迁移 v2.2 旧单槽位配置）
+     */
+    fun getAiProfiles(context: Context): List<AiModelProfile> {
         val p = prefs(context)
-        val presetId = p.getString(KEY_AI_PRESET, AiProviderPreset.DEEPSEEK.id) ?: AiProviderPreset.DEEPSEEK.id
-        val preset = AiProviderPreset.fromId(presetId)
-        val protocolId = p.getString(KEY_AI_PROTOCOL, preset.protocol.id) ?: preset.protocol.id
-        return AiModelConfig(
-            presetId = presetId,
-            protocolId = protocolId,
-            baseUrl = p.getString(KEY_AI_BASE_URL, preset.defaultBaseUrl) ?: preset.defaultBaseUrl,
-            apiKey = p.getString(KEY_AI_API_KEY, "") ?: "",
-            modelName = p.getString(KEY_AI_MODEL, preset.defaultModel) ?: preset.defaultModel,
-            customPrompt = p.getString(KEY_AI_PROMPT, "") ?: ""
-        )
+        val raw = p.getString(KEY_AI_PROFILES_JSON, null)
+        if (raw != null) {
+            return AiProfileCodec.decodeList(raw)
+        }
+
+        // 首次升级自 v2.2：若旧版保存过 API Key 或自定义地址，自动迁移为第一条档案
+        val legacyKey = p.getString(KEY_LEGACY_AI_API_KEY, "")?.trim().orEmpty()
+        val legacyUrl = p.getString(KEY_LEGACY_AI_BASE_URL, "")?.trim().orEmpty()
+        val legacyModel = p.getString(KEY_LEGACY_AI_MODEL, "")?.trim().orEmpty()
+        if (legacyKey.isNotEmpty() || legacyUrl.isNotEmpty()) {
+            val legacyPresetId = p.getString(KEY_LEGACY_AI_PRESET, AiProviderPreset.DEEPSEEK.id)
+                ?: AiProviderPreset.DEEPSEEK.id
+            val preset = AiProviderPreset.fromId(legacyPresetId)
+            val legacyProto = p.getString(KEY_LEGACY_AI_PROTOCOL, preset.protocol.id)
+                ?: preset.protocol.id
+            val legacyPrompt = p.getString(KEY_LEGACY_AI_PROMPT, "")?.trim().orEmpty()
+            val migrated = AiModelProfile(
+                name = preset.label,
+                presetId = preset.id,
+                protocolId = legacyProto,
+                baseUrl = legacyUrl.ifBlank { preset.defaultBaseUrl },
+                apiKey = legacyKey,
+                modelName = legacyModel.ifBlank { preset.defaultModel },
+                customPrompt = legacyPrompt
+            )
+            val list = listOf(migrated)
+            setAiProfiles(context, list)
+            setActiveAiProfileId(context, migrated.id)
+            return list
+        }
+
+        return emptyList()
     }
 
-    fun setAiConfig(context: Context, cfg: AiModelConfig) {
+    fun setAiProfiles(context: Context, profiles: List<AiModelProfile>) {
         prefs(context).edit()
-            .putString(KEY_AI_PRESET, cfg.presetId)
-            .putString(KEY_AI_PROTOCOL, cfg.protocolId)
-            .putString(KEY_AI_BASE_URL, cfg.baseUrl.trim())
-            .putString(KEY_AI_API_KEY, cfg.apiKey.trim())
-            .putString(KEY_AI_MODEL, cfg.modelName.trim())
-            .putString(KEY_AI_PROMPT, cfg.customPrompt.trim())
+            .putString(KEY_AI_PROFILES_JSON, AiProfileCodec.encodeList(profiles))
             .apply()
+    }
+
+    fun getActiveAiProfileId(context: Context): String? {
+        return prefs(context).getString(KEY_ACTIVE_AI_PROFILE_ID, null)
+    }
+
+    fun setActiveAiProfileId(context: Context, profileId: String?) {
+        val editor = prefs(context).edit()
+        if (profileId.isNullOrBlank()) {
+            editor.remove(KEY_ACTIVE_AI_PROFILE_ID)
+        } else {
+            editor.putString(KEY_ACTIVE_AI_PROFILE_ID, profileId)
+        }
+        editor.apply()
     }
 
     fun getSoothingSession(context: Context): SoothingSession? {
         val p = prefs(context)
         val startMs = p.getLong(KEY_SOOTHING_START_MS, 0L)
         if (startMs <= 0L) return null
-        // 超过 6 小时自动视为过期失效
         if (System.currentTimeMillis() - startMs > 6 * 3600 * 1000L) {
             clearSoothingSession(context)
             return null
@@ -315,7 +457,6 @@ object AppPreferences {
         val p = prefs(context)
         val startMs = p.getLong(KEY_NAP_START_MS, 0L)
         if (startMs <= 0L) return null
-        // 超过 6 小时自动过期
         if (System.currentTimeMillis() - startMs > 6 * 3600 * 1000L) {
             clearOngoingNapSession(context)
             return null

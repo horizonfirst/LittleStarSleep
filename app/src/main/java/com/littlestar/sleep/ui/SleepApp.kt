@@ -90,11 +90,16 @@ fun SleepApp(viewModel: SleepViewModel) {
     val morningReminder by viewModel.morningReminder.collectAsStateWithLifecycle()
     val nextBedtimeLabel by viewModel.nextBedtimeReminderLabel.collectAsStateWithLifecycle()
     val nextMorningLabel by viewModel.nextMorningReminderLabel.collectAsStateWithLifecycle()
-    val aiConfig by viewModel.aiConfig.collectAsStateWithLifecycle()
-    val aiLoading by viewModel.aiLoading.collectAsStateWithLifecycle()
-    val aiTestStatus by viewModel.aiTestStatus.collectAsStateWithLifecycle()
+
+    val aiProfiles by viewModel.aiProfiles.collectAsStateWithLifecycle()
+    val activeAiProfile by viewModel.activeAiProfile.collectAsStateWithLifecycle()
+    val testingProfileIds by viewModel.testingProfileIds.collectAsStateWithLifecycle()
+    val aiBatchTesting by viewModel.aiBatchTesting.collectAsStateWithLifecycle()
+    val aiReportLoading by viewModel.aiReportLoading.collectAsStateWithLifecycle()
+    val aiDraftTestState by viewModel.aiDraftTestState.collectAsStateWithLifecycle()
     val availableAiModels by viewModel.availableAiModels.collectAsStateWithLifecycle()
     val aiModelsLoading by viewModel.aiModelsLoading.collectAsStateWithLifecycle()
+
     val whiteNoiseState by viewModel.whiteNoiseState.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
@@ -375,10 +380,12 @@ fun SleepApp(viewModel: SleepViewModel) {
                     )
                     2 -> AiAnalysisScreen(
                         activeBaby = activeBaby,
-                        aiConfig = aiConfig,
+                        aiProfiles = aiProfiles,
+                        activeProfile = activeAiProfile,
                         recordsCount = allRecords.size,
                         reports = aiReports,
-                        isLoading = aiLoading,
+                        isLoading = aiReportLoading,
+                        onSwitchProfile = viewModel::switchAiProfile,
                         onGenerateReport = viewModel::generateAiReport,
                         onDeleteReport = viewModel::deleteAiReport,
                         onGoToAiConfig = {
@@ -412,9 +419,11 @@ fun SleepApp(viewModel: SleepViewModel) {
                         activeBaby = activeBaby,
                         themeMode = themeMode,
                         ultraDarkNight = ultraDarkNight,
-                        aiConfig = aiConfig,
-                        aiLoading = aiLoading,
-                        aiTestStatus = aiTestStatus,
+                        aiProfiles = aiProfiles,
+                        activeAiProfile = activeAiProfile,
+                        testingProfileIds = testingProfileIds,
+                        aiBatchTesting = aiBatchTesting,
+                        aiDraftTestState = aiDraftTestState,
                         availableAiModels = availableAiModels,
                         aiModelsLoading = aiModelsLoading,
                         bedtimeReminder = bedtimeReminder,
@@ -428,11 +437,14 @@ fun SleepApp(viewModel: SleepViewModel) {
                         onDeleteBaby = viewModel::deleteBaby,
                         onChangeThemeMode = viewModel::setThemeMode,
                         onToggleUltraDark = viewModel::setUltraDarkNight,
-                        onApplyAiPreset = viewModel::applyAiPreset,
-                        onUpdateAiProtocol = viewModel::updateAiProtocol,
-                        onSaveAiConfig = viewModel::saveAiConfig,
+                        onSwitchAiProfile = viewModel::switchAiProfile,
+                        onSaveAiProfile = viewModel::saveAiProfile,
+                        onDeleteAiProfile = viewModel::deleteAiProfile,
+                        onResetAiEditorState = viewModel::resetAiEditorState,
                         onFetchAiModels = viewModel::fetchAvailableAiModels,
-                        onTestAiConnection = viewModel::testAiConnection,
+                        onTestDraftAiProfile = viewModel::testDraftAiProfile,
+                        onTestSingleAiProfile = viewModel::testSingleSavedProfile,
+                        onTestAllAiProfiles = viewModel::testAllSavedProfiles,
                         onUpdateBedtimeReminder = viewModel::updateBedtimeReminder,
                         onUpdateMorningReminder = viewModel::updateMorningReminder,
                         onRequestNotificationPermission = {

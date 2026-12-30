@@ -34,13 +34,16 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -81,7 +84,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.littlestar.sleep.data.AiModelConfig
+import com.littlestar.sleep.data.AiModelProfile
 import com.littlestar.sleep.data.AiProtocolType
 import com.littlestar.sleep.data.AiProviderPreset
 import com.littlestar.sleep.data.BabyAvatar
@@ -93,9 +96,12 @@ import com.littlestar.sleep.domain.AiSleepClient
 import com.littlestar.sleep.domain.TimeUtils
 import com.littlestar.sleep.reminder.NotificationHelper
 import com.littlestar.sleep.reminder.ReminderScheduler
+import com.littlestar.sleep.ui.AiDraftTestState
 import com.littlestar.sleep.ui.components.BabyAvatarBadge
 import com.littlestar.sleep.ui.components.BirthDateHelper
 import com.littlestar.sleep.ui.components.BirthDateValidation
+import com.littlestar.sleep.ui.components.CartoonIcon
+import com.littlestar.sleep.ui.components.CartoonIconKind
 import com.littlestar.sleep.ui.components.GlassCard
 import com.littlestar.sleep.ui.components.GlassSelectTile
 import com.littlestar.sleep.ui.components.LockedDashDateVisualTransformation
@@ -110,6 +116,7 @@ import com.littlestar.sleep.widget.SleepWidgetProvider
 enum class ProfileSubPage(val topBarTitle: String) {
     MAIN("我的与家庭管理"),
     AI_CONFIG("AI 模型配置"),
+    AI_EDITOR("编辑 AI 模型配置"),
     REMINDERS("系统级定时提醒"),
     WIDGETS("桌面小组件（鸿蒙兼容）"),
     BACKUP("数据备份与恢复"),
@@ -129,9 +136,11 @@ fun ProfileScreen(
     activeBaby: BabyProfile?,
     themeMode: ThemeMode,
     ultraDarkNight: Boolean,
-    aiConfig: AiModelConfig,
-    aiLoading: Boolean,
-    aiTestStatus: String?,
+    aiProfiles: List<AiModelProfile>,
+    activeAiProfile: AiModelProfile?,
+    testingProfileIds: Set<String>,
+    aiBatchTesting: Boolean,
+    aiDraftTestState: AiDraftTestState,
     availableAiModels: List<String>,
     aiModelsLoading: Boolean,
     bedtimeReminder: BedtimeReminderSettings,
@@ -145,11 +154,14 @@ fun ProfileScreen(
     onDeleteBaby: (BabyProfile) -> Unit,
     onChangeThemeMode: (ThemeMode) -> Unit,
     onToggleUltraDark: (Boolean) -> Unit,
-    onApplyAiPreset: (AiProviderPreset) -> Unit,
-    onUpdateAiProtocol: (AiProtocolType) -> Unit,
-    onSaveAiConfig: (AiModelConfig) -> Unit,
-    onFetchAiModels: (AiModelConfig) -> Unit,
-    onTestAiConnection: (AiModelConfig) -> Unit,
+    onSwitchAiProfile: (String) -> Unit,
+    onSaveAiProfile: (AiModelProfile, Boolean) -> Unit,
+    onDeleteAiProfile: (String) -> Unit,
+    onResetAiEditorState: (AiModelProfile?) -> Unit,
+    onFetchAiModels: (AiModelProfile) -> Unit,
+    onTestDraftAiProfile: (AiModelProfile) -> Unit,
+    onTestSingleAiProfile: (String) -> Unit,
+    onTestAllAiProfiles: () -> Unit,
     onUpdateBedtimeReminder: ((BedtimeReminderSettings) -> BedtimeReminderSettings) -> Unit,
     onUpdateMorningReminder: ((MorningReminderSettings) -> MorningReminderSettings) -> Unit,
     onRequestNotificationPermission: () -> Unit,
@@ -167,6 +179,25 @@ fun ProfileScreen(
     var babyToDelete by remember { mutableStateOf<BabyProfile?>(null) }
     var activeWheel by remember { mutableStateOf(ProfileWheelDialog.NONE) }
 
+    // 正在新建或编辑的 AI 配置草稿
+    var editingAiProfile by remember { mutableStateOf<AiModelProfile?>(null) }
+    var isEditingExistingAi by remember { mutableStateOf(false) }
+
+    fun openCreateAiEditor(preset: AiProviderPreset) {
+        val fresh = AiModelProfile.fromPreset(preset)
+        editingAiProfile = fresh
+        isEditingExistingAi = false
+        onResetAiEditorState(null)
+        onNavigateSubPage(ProfileSubPage.AI_EDITOR)
+    }
+
+    fun openExistingAiEditor(profile: AiModelProfile) {
+        editingAiProfile = profile
+        isEditingExistingAi = true
+        onResetAiEditorState(profile)
+        onNavigateSubPage(ProfileSubPage.AI_EDITOR)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -174,8 +205,9 @@ fun ProfileScreen(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        if (subPage != ProfileSubPage.MAIN) {
+        if (subPage != ProfileSubPage.MAIN && subPage != ProfileSubPage.AI_EDITOR) {
             SubPageBackBar(
+                backLabel = "返回「我的」",
                 title = subPage.topBarTitle,
                 onBack = { onNavigateSubPage(ProfileSubPage.MAIN) }
             )
@@ -187,7 +219,8 @@ fun ProfileScreen(
                 activeBaby = activeBaby,
                 themeMode = themeMode,
                 ultraDarkNight = ultraDarkNight,
-                aiConfig = aiConfig,
+                aiProfiles = aiProfiles,
+                activeAiProfile = activeAiProfile,
                 bedtimeReminder = bedtimeReminder,
                 morningReminder = morningReminder,
                 nextBedtimeLabel = nextBedtimeLabel,
@@ -200,18 +233,39 @@ fun ProfileScreen(
                 onToggleUltraDark = onToggleUltraDark,
                 onNavigateSubPage = onNavigateSubPage
             )
-            ProfileSubPage.AI_CONFIG -> AiConfigSubPage(
-                aiConfig = aiConfig,
-                aiLoading = aiLoading,
-                aiTestStatus = aiTestStatus,
-                availableModels = availableAiModels,
-                modelsLoading = aiModelsLoading,
-                onApplyPreset = onApplyAiPreset,
-                onUpdateProtocol = onUpdateAiProtocol,
-                onSaveConfig = onSaveAiConfig,
-                onFetchModels = onFetchAiModels,
-                onTestConnection = onTestAiConnection
+            ProfileSubPage.AI_CONFIG -> AiConfigHubSubPage(
+                profiles = aiProfiles,
+                activeProfile = activeAiProfile,
+                testingProfileIds = testingProfileIds,
+                batchTesting = aiBatchTesting,
+                onSwitchProfile = onSwitchAiProfile,
+                onEditProfile = { openExistingAiEditor(it) },
+                onCreateNewCustom = { openCreateAiEditor(AiProviderPreset.CUSTOM) },
+                onCreateFromPreset = { openCreateAiEditor(it) },
+                onTestSingleProfile = onTestSingleAiProfile,
+                onTestAllProfiles = onTestAllAiProfiles
             )
+            ProfileSubPage.AI_EDITOR -> {
+                val target = editingAiProfile ?: AiModelProfile.fromPreset(AiProviderPreset.DEEPSEEK)
+                AiEditorSubPage(
+                    initialProfile = target,
+                    isExisting = isEditingExistingAi,
+                    draftTestState = aiDraftTestState,
+                    availableModels = availableAiModels,
+                    modelsLoading = aiModelsLoading,
+                    onBack = { onNavigateSubPage(ProfileSubPage.AI_CONFIG) },
+                    onSave = { saved ->
+                        onSaveAiProfile(saved, !isEditingExistingAi)
+                        onNavigateSubPage(ProfileSubPage.AI_CONFIG)
+                    },
+                    onDelete = {
+                        onDeleteAiProfile(target.id)
+                        onNavigateSubPage(ProfileSubPage.AI_CONFIG)
+                    },
+                    onFetchModels = onFetchAiModels,
+                    onTestDraft = onTestDraftAiProfile
+                )
+            }
             ProfileSubPage.REMINDERS -> RemindersSubPage(
                 bedtimeReminder = bedtimeReminder,
                 morningReminder = morningReminder,
@@ -310,21 +364,43 @@ fun ProfileScreen(
 }
 
 @Composable
-private fun SubPageBackBar(title: String, onBack: () -> Unit) {
+private fun SubPageBackBar(
+    backLabel: String,
+    title: String,
+    onBack: () -> Unit,
+    trailingAction: (@Composable () -> Unit)? = null
+) {
     val glass = LocalGlassColors.current
-    GlassCard(contentPadding = 10.dp, onClick = onBack) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.width(4.dp))
-            Text("返回「我的」", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.width(10.dp))
-            Text("·  $title", fontSize = 13.sp, color = glass.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    GlassCard(contentPadding = 10.dp) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onBack)
+                    .padding(vertical = 4.dp)
+            ) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(4.dp))
+                Text(backLabel, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(8.dp))
+                Text("· $title", fontSize = 12.sp, color = glass.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (trailingAction != null) {
+                Spacer(Modifier.width(6.dp))
+                trailingAction()
+            }
         }
     }
 }
 
 // ==============================================================================
-// 主菜单页（大幅减负：只留宝宝档案 + 主题护眼 + 6 项规整二级入口）
+// 主菜单页
 // ==============================================================================
 
 @Composable
@@ -333,7 +409,8 @@ private fun ProfileMainContent(
     activeBaby: BabyProfile?,
     themeMode: ThemeMode,
     ultraDarkNight: Boolean,
-    aiConfig: AiModelConfig,
+    aiProfiles: List<AiModelProfile>,
+    activeAiProfile: AiModelProfile?,
     bedtimeReminder: BedtimeReminderSettings,
     morningReminder: MorningReminderSettings,
     nextBedtimeLabel: String?,
@@ -447,7 +524,7 @@ private fun ProfileMainContent(
         }
     }
 
-    // 2. 主题外观 + 卧室极暗护眼开关
+    // 2. 外观与卧室护眼
     GlassCard {
         Text("外观与卧室护眼", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
         Spacer(Modifier.height(10.dp))
@@ -476,9 +553,14 @@ private fun ProfileMainContent(
         }
     }
 
-    // 3. 规整二级功能菜单列表（一眼扫全，点进专项设置）
+    // 3. 规整二级功能菜单列表
     GlassCard(contentPadding = 6.dp) {
-        val aiBadge = if (aiConfig.isConfigured) "${AiProviderPreset.fromId(aiConfig.presetId).label} · 已就绪" else "未配置"
+        val aiBadge = when {
+            activeAiProfile != null && activeAiProfile.isConfigured ->
+                if (aiProfiles.size > 1) "${activeAiProfile.name} · ${aiProfiles.size}个" else activeAiProfile.name
+            aiProfiles.isNotEmpty() -> "${aiProfiles.size} 个待完善"
+            else -> "未配置"
+        }
         val remBadge = when {
             bedtimeReminder.enabled && morningReminder.enabled -> "晚间+早晨已开"
             bedtimeReminder.enabled -> nextBedtimeLabel ?: "睡前已开"
@@ -489,9 +571,9 @@ private fun ProfileMainContent(
         ProfileMenuRow(
             icon = Icons.Default.AutoAwesome,
             title = "AI 模型配置",
-            subtitle = "双协议切换 · 一键拉取模型 · 实时路径预览",
+            subtitle = "多模型卡片管理 · 一键切换主力/备用 · 批量测速",
             statusText = aiBadge,
-            statusHighlight = aiConfig.isConfigured,
+            statusHighlight = activeAiProfile?.isConfigured == true,
             onClick = { onNavigateSubPage(ProfileSubPage.AI_CONFIG) }
         )
         HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = glass.glassBorder)
@@ -532,7 +614,7 @@ private fun ProfileMainContent(
             icon = Icons.Default.Info,
             title = "关于小星眠与法律声明",
             subtitle = "版本介绍 · 本地隐私承诺 · 健康免责声明",
-            statusText = "v2.2.1",
+            statusText = "v2.3.0",
             onClick = { onNavigateSubPage(ProfileSubPage.ABOUT) }
         )
     }
@@ -585,7 +667,8 @@ private fun ProfileMenuRow(
                     fontWeight = FontWeight.Bold,
                     color = if (statusHighlight) StatusRefreshed else glass.textSecondary,
                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = glass.textSecondary, modifier = Modifier.size(18.dp))
@@ -594,94 +677,550 @@ private fun ProfileMenuRow(
 }
 
 // ==============================================================================
-// 二级页 1：AI 模型配置（双协议 + 6 预设 3×2 网格 + 实时请求 URL 预览 + 拉取可用模型）
+// 二级页 1：CC-Switch 风格 AI 模型配置总览页（多模型卡片列表 + 4 套快捷新建模板 + 批量测速）
 // ==============================================================================
 
 @Composable
-private fun AiConfigSubPage(
-    aiConfig: AiModelConfig,
-    aiLoading: Boolean,
-    aiTestStatus: String?,
-    availableModels: List<String>,
-    modelsLoading: Boolean,
-    onApplyPreset: (AiProviderPreset) -> Unit,
-    onUpdateProtocol: (AiProtocolType) -> Unit,
-    onSaveConfig: (AiModelConfig) -> Unit,
-    onFetchModels: (AiModelConfig) -> Unit,
-    onTestConnection: (AiModelConfig) -> Unit
+private fun AiConfigHubSubPage(
+    profiles: List<AiModelProfile>,
+    activeProfile: AiModelProfile?,
+    testingProfileIds: Set<String>,
+    batchTesting: Boolean,
+    onSwitchProfile: (String) -> Unit,
+    onEditProfile: (AiModelProfile) -> Unit,
+    onCreateNewCustom: () -> Unit,
+    onCreateFromPreset: (AiProviderPreset) -> Unit,
+    onTestSingleProfile: (String) -> Unit,
+    onTestAllProfiles: () -> Unit
 ) {
     val glass = LocalGlassColors.current
-    var baseUrlInput by remember(aiConfig.baseUrl) { mutableStateOf(aiConfig.baseUrl) }
-    var apiKeyInput by remember(aiConfig.apiKey) { mutableStateOf(aiConfig.apiKey) }
-    var modelInput by remember(aiConfig.modelName) { mutableStateOf(aiConfig.modelName) }
-    var promptInput by remember(aiConfig.customPrompt) { mutableStateOf(aiConfig.customPrompt) }
-    var showApiKey by remember { mutableStateOf(false) }
-    var showModelPickerDialog by remember { mutableStateOf(false) }
 
-    val resolvedUrlPreview = remember(baseUrlInput, aiConfig.protocol, modelInput) {
-        AiSleepClient.buildChatEndpointUrl(baseUrlInput, aiConfig.protocol, modelInput)
-    }
-
-    fun buildCurrentConfig() = aiConfig.copy(
-        baseUrl = baseUrlInput.trim(),
-        apiKey = apiKeyInput.trim(),
-        modelName = modelInput.trim(),
-        customPrompt = promptInput.trim()
+    // 1. 当前使用模型卡片（主力展示）
+    Text(
+        text = "当前使用模型",
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
+        color = glass.textSecondary,
+        modifier = Modifier.padding(start = 4.dp)
     )
 
-    GlassCard {
-        Text("1. 选择快捷预设模板（全直出无滑动）", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
-        Spacer(Modifier.height(8.dp))
-        val presetRows = remember { AiProviderPreset.entries.chunked(2) }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            presetRows.forEach { rowItems ->
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    rowItems.forEach { preset ->
-                        GlassSelectTile(
-                            title = preset.label,
-                            subtitle = preset.shortBadge,
-                            selected = aiConfig.presetId == preset.id,
-                            onClick = {
-                                onApplyPreset(preset)
-                                baseUrlInput = preset.defaultBaseUrl
-                                modelInput = preset.defaultModel
-                            },
-                            modifier = Modifier.weight(1f)
+    if (activeProfile != null) {
+        val statusColor = when (activeProfile.lastTestSuccess) {
+            true -> StatusRefreshed
+            false -> StatusHeavy
+            null -> StatusMild
+        }
+        val statusBg = when (activeProfile.lastTestSuccess) {
+            true -> glass.refreshedBg
+            false -> glass.heavyBg
+            null -> glass.mildBg
+        }
+        val statusBadgeText = when (activeProfile.lastTestSuccess) {
+            true -> activeProfile.lastLatencyMs?.let { "连通正常 · 延迟 ${it}ms" } ?: "连通正常"
+            false -> "连接异常 · 点击测试"
+            null -> if (activeProfile.isConfigured) "待测试" else "密钥未填"
+        }
+
+        val heroShape = RoundedCornerShape(22.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(heroShape)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            statusColor.copy(alpha = if (glass.isDark) 0.18f else 0.12f),
+                            glass.glassFillBottom
                         )
+                    )
+                )
+                .border(1.4.dp, statusColor.copy(alpha = 0.72f), heroShape)
+                .clickable { onEditProfile(activeProfile) }
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CartoonIcon(CartoonIconKind.AI_SPARKLE, size = 26.dp)
                     }
-                    if (rowItems.size == 1) Spacer(Modifier.weight(1f))
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = "主力模型：${activeProfile.name}",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = glass.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                Surface(shape = RoundedCornerShape(14.dp), color = statusBg) {
+                    Text(
+                        text = "● $statusBadgeText",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = statusColor,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        maxLines = 1
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.padding(start = 2.dp)) {
+                Text(
+                    text = "• 模型名称：${activeProfile.modelName.ifBlank { "未填写" }}",
+                    fontSize = 12.sp,
+                    color = glass.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "• 接口地址：${activeProfile.baseUrl.ifBlank { "未填写" }}",
+                    fontSize = 12.sp,
+                    color = glass.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "• 密钥安全：${activeProfile.maskedApiKey()}",
+                    fontSize = 12.sp,
+                    color = glass.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Surface(shape = RoundedCornerShape(10.dp), color = glass.chipSurface) {
+                    Text(
+                        text = activeProfile.protocol.label,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+                Surface(shape = RoundedCornerShape(10.dp), color = glass.chipSurface) {
+                    Text(
+                        text = "智能睡眠分析就绪",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = glass.textSecondary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
                 }
             }
         }
-        Spacer(Modifier.height(6.dp))
+    } else {
+        GlassCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CartoonIcon(CartoonIconKind.AI_SPARKLE, size = 32.dp)
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("尚未添加任何 AI 模型", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = glass.textPrimary)
+                    Spacer(Modifier.height(2.dp))
+                    Text("点击下方「+ 新增 AI 模型配置」或任一快捷模板即可开始配置。", fontSize = 12.sp, color = glass.textSecondary)
+                }
+            }
+        }
+    }
+
+    // 2. 已保存的模型列表（点击卡片一键切换）
+    Text(
+        text = "已保存的模型列表（点击卡片一键切换）",
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
+        color = glass.textSecondary,
+        modifier = Modifier.padding(start = 4.dp)
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        profiles.forEach { profile ->
+            val isActive = profile.id == activeProfile?.id
+            val isTesting = profile.id in testingProfileIds
+            val cardShape = RoundedCornerShape(18.dp)
+            val borderColor = if (isActive) MaterialTheme.colorScheme.primary else glass.glassBorder
+            val cardBg = if (isActive) {
+                MaterialTheme.colorScheme.primary.copy(alpha = if (glass.isDark) 0.22f else 0.12f)
+            } else {
+                glass.glassFillTop
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(cardShape)
+                    .background(cardBg)
+                    .border(if (isActive) 1.5.dp else 1.dp, borderColor, cardShape)
+                    .clickable { if (!isActive) onSwitchProfile(profile.id) }
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Icon(
+                        imageVector = if (isActive) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                        contentDescription = null,
+                        tint = if (isActive) MaterialTheme.colorScheme.primary else glass.textSecondary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = if (isActive) "${profile.name} (主力)" else profile.name,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = glass.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            val dotColor = when (profile.lastTestSuccess) {
+                                true -> StatusRefreshed
+                                false -> StatusHeavy
+                                null -> StatusMild
+                            }
+                            val statusShort = when {
+                                isTesting -> "测速中..."
+                                profile.lastTestSuccess == true -> profile.lastLatencyMs?.let { "${it}ms" } ?: "正常"
+                                profile.lastTestSuccess == false -> "失败"
+                                else -> "待测试"
+                            }
+                            Text(
+                                text = "● $statusShort",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = dotColor,
+                                maxLines = 1
+                            )
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "${profile.modelName} · ${profile.displayHost()}",
+                            fontSize = 11.sp,
+                            color = glass.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Spacer(Modifier.width(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (isActive) {
+                        Surface(
+                            onClick = { onTestSingleProfile(profile.id) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = glass.chipSurface
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (isTesting) {
+                                    CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.8.dp)
+                                } else {
+                                    Text("测试", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = glass.textPrimary)
+                                }
+                            }
+                        }
+                    } else {
+                        Surface(
+                            onClick = { onSwitchProfile(profile.id) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = "切换",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { onEditProfile(profile) },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Edit,
+                            contentDescription = "编辑模型",
+                            tint = glass.textSecondary,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // + 新增 AI 模型配置卡片
+        Surface(
+            onClick = onCreateNewCustom,
+            shape = RoundedCornerShape(18.dp),
+            color = glass.glassFillBottom,
+            border = BorderStroke(1.dp, glass.glassBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(glass.chipSurface),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text("新增 AI 模型配置", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = glass.textPrimary)
+                    Text("支持添加独立密钥、自定义端点与模型", fontSize = 11.sp, color = glass.textSecondary)
+                }
+            }
+        }
+    }
+
+    // 3. 快捷新建模板（2×2 精简 4 套模板，绝不覆盖已有配置）
+    Text(
+        text = "快捷新建模板",
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
+        color = glass.textSecondary,
+        modifier = Modifier.padding(start = 4.dp)
+    )
+
+    val presetRows = remember { AiProviderPreset.entries.chunked(2) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        presetRows.forEach { rowItems ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                rowItems.forEach { preset ->
+                    Surface(
+                        onClick = { onCreateFromPreset(preset) },
+                        shape = RoundedCornerShape(16.dp),
+                        color = glass.glassFillTop,
+                        border = BorderStroke(1.dp, glass.glassBorder),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(glass.chipSurface),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val icon = when (preset) {
+                                    AiProviderPreset.CUSTOM -> Icons.Default.SwapHoriz
+                                    else -> Icons.Default.AutoAwesome
+                                }
+                                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(17.dp))
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = preset.label,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = glass.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = preset.shortBadge,
+                                    fontSize = 10.sp,
+                                    color = glass.textSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+                if (rowItems.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+
+    // 4. 底部提示条 + 测试全部模型连通性按钮
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = glass.chipSurface.copy(alpha = 0.65f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
         Text(
-            text = AiProviderPreset.fromId(aiConfig.presetId).hint,
-            fontSize = 11.sp,
-            color = glass.textSecondary
+            text = "提示：支持保存多个配置。在「AI分析」页生成报告时可直接切换备用模型，无惧单接口限流。",
+            fontSize = 12.sp,
+            lineHeight = 18.sp,
+            color = glass.textSecondary,
+            modifier = Modifier.padding(12.dp)
         )
     }
 
+    Button(
+        onClick = onTestAllProfiles,
+        enabled = profiles.isNotEmpty() && !batchTesting,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(50.dp),
+        shape = RoundedCornerShape(24.dp)
+    ) {
+        if (batchTesting) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.onPrimary
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("正在批量测试连通性...", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        } else {
+            Text("测试全部模型连通性", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+// ==============================================================================
+// 二级页 1B：独立的「新增 / 编辑 AI 模型配置」页面（编辑互不覆盖，完整回显已存参数）
+// ==============================================================================
+
+@Composable
+private fun AiEditorSubPage(
+    initialProfile: AiModelProfile,
+    isExisting: Boolean,
+    draftTestState: AiDraftTestState,
+    availableModels: List<String>,
+    modelsLoading: Boolean,
+    onBack: () -> Unit,
+    onSave: (AiModelProfile) -> Unit,
+    onDelete: () -> Unit,
+    onFetchModels: (AiModelProfile) -> Unit,
+    onTestDraft: (AiModelProfile) -> Unit
+) {
+    val glass = LocalGlassColors.current
+
+    var nameInput by remember(initialProfile.id) { mutableStateOf(initialProfile.name) }
+    var protocol by remember(initialProfile.id) { mutableStateOf(initialProfile.protocol) }
+    var baseUrlInput by remember(initialProfile.id) { mutableStateOf(initialProfile.baseUrl) }
+    var apiKeyInput by remember(initialProfile.id) { mutableStateOf(initialProfile.apiKey) }
+    var modelInput by remember(initialProfile.id) { mutableStateOf(initialProfile.modelName) }
+    var promptInput by remember(initialProfile.id) { mutableStateOf(initialProfile.customPrompt) }
+    var showApiKey by remember { mutableStateOf(false) }
+    var showModelPickerDialog by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showUnsavedConfirm by remember { mutableStateOf(false) }
+
+    val hasUnsavedChanges = nameInput.trim() != initialProfile.name ||
+        protocol != initialProfile.protocol ||
+        baseUrlInput.trim() != initialProfile.baseUrl ||
+        apiKeyInput.trim() != initialProfile.apiKey ||
+        modelInput.trim() != initialProfile.modelName ||
+        promptInput.trim() != initialProfile.customPrompt
+
+    val resolvedUrlPreview = remember(baseUrlInput, protocol, modelInput) {
+        AiSleepClient.buildChatEndpointUrl(baseUrlInput, protocol, modelInput)
+    }
+
+    fun buildDraft(): AiModelProfile {
+        val keepTestStatus = draftTestState.success != null &&
+            baseUrlInput.trim() == baseUrlInput.trim()
+        return initialProfile.copy(
+            name = nameInput.trim().ifBlank { modelInput.trim().ifBlank { "未命名模型" } },
+            protocolId = protocol.id,
+            baseUrl = baseUrlInput.trim(),
+            apiKey = apiKeyInput.trim(),
+            modelName = modelInput.trim(),
+            customPrompt = promptInput.trim(),
+            lastTestSuccess = if (keepTestStatus) draftTestState.success else initialProfile.lastTestSuccess,
+            lastLatencyMs = if (keepTestStatus) draftTestState.latencyMs else initialProfile.lastLatencyMs,
+            lastTestMessage = if (keepTestStatus) draftTestState.message else initialProfile.lastTestMessage
+        )
+    }
+
+    SubPageBackBar(
+        backLabel = "返回模型列表",
+        title = if (isExisting) "编辑配置" else "新增配置",
+        onBack = {
+            if (hasUnsavedChanges) showUnsavedConfirm = true else onBack()
+        },
+        trailingAction = if (isExisting) {
+            {
+                Surface(
+                    onClick = { showDeleteConfirm = true },
+                    shape = RoundedCornerShape(10.dp),
+                    color = glass.heavyBg
+                ) {
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = "删除此模型",
+                        tint = StatusHeavy,
+                        modifier = Modifier.padding(6.dp).size(18.dp)
+                    )
+                }
+            }
+        } else null
+    )
+
     GlassCard {
-        Text("2. 协议类型与接口参数", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
-        Spacer(Modifier.height(8.dp))
+        Text(
+            text = if (isExisting) "编辑 AI 模型配置" else "新增 AI 模型配置",
+            style = MaterialTheme.typography.titleMedium,
+            color = glass.textPrimary
+        )
+        Spacer(Modifier.height(2.dp))
+        Text("配置独立参数与密钥，切换协议或保存均互不覆盖", fontSize = 11.sp, color = glass.textSecondary)
+
+        Spacer(Modifier.height(12.dp))
+        Text("配置名称", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = glass.textPrimary)
+        Spacer(Modifier.height(5.dp))
+        OutlinedTextField(
+            value = nameInput,
+            onValueChange = { if (it.length <= 30) nameInput = it },
+            placeholder = { Text("例如：DeepSeek 官方 R1 / Gemini 备用") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp)
+        )
+
+        Spacer(Modifier.height(12.dp))
+        Text("协议类型", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = glass.textPrimary)
+        Spacer(Modifier.height(6.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AiProtocolType.entries.forEach { proto ->
                 GlassSelectTile(
                     title = proto.label,
-                    selected = aiConfig.protocol == proto,
-                    onClick = { onUpdateProtocol(proto) },
+                    selected = protocol == proto,
+                    onClick = { protocol = proto },
                     modifier = Modifier.weight(1f)
                 )
             }
         }
         Spacer(Modifier.height(4.dp))
-        Text(aiConfig.protocol.desc, fontSize = 11.sp, color = glass.textSecondary)
+        Text(protocol.desc, fontSize = 11.sp, color = glass.textSecondary)
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
+        Text("接口地址 (Base URL)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = glass.textPrimary)
+        Spacer(Modifier.height(5.dp))
         OutlinedTextField(
             value = baseUrlInput,
             onValueChange = { baseUrlInput = it },
-            label = { Text("接口地址 (Base URL)") },
+            placeholder = { Text("https://api.deepseek.com") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp)
@@ -696,11 +1235,13 @@ private fun AiConfigSubPage(
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(12.dp))
+        Text("API Key（仅存本机，备份默认排除）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = glass.textPrimary)
+        Spacer(Modifier.height(5.dp))
         OutlinedTextField(
             value = apiKeyInput,
             onValueChange = { apiKeyInput = it },
-            label = { Text("API Key（仅存本机，JSON 备份默认排除）") },
+            placeholder = { Text("填入 sk-... 或对应服务商密钥") },
             singleLine = true,
             visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
             trailingIcon = {
@@ -712,11 +1253,13 @@ private fun AiConfigSubPage(
             shape = RoundedCornerShape(14.dp)
         )
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(12.dp))
+        Text("模型名称 (Model)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = glass.textPrimary)
+        Spacer(Modifier.height(5.dp))
         OutlinedTextField(
             value = modelInput,
             onValueChange = { modelInput = it },
-            label = { Text("模型名称 (Model)") },
+            placeholder = { Text("如 deepseek-chat / gemini-2.5-flash / gpt-4o-mini") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp)
@@ -724,7 +1267,7 @@ private fun AiConfigSubPage(
         Spacer(Modifier.height(8.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilledTonalButton(
-                onClick = { onFetchModels(buildCurrentConfig()) },
+                onClick = { onFetchModels(buildDraft()) },
                 enabled = !modelsLoading,
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(12.dp),
@@ -739,97 +1282,182 @@ private fun AiConfigSubPage(
                 }
                 Text("拉取可用模型", fontSize = 12.sp, maxLines = 1)
             }
-            if (availableModels.isNotEmpty()) {
-                OutlinedButton(
-                    onClick = { showModelPickerDialog = true },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
-                ) {
-                    Text("选择模型 (${availableModels.size})", fontSize = 12.sp, maxLines = 1)
-                }
+            OutlinedButton(
+                onClick = { showModelPickerDialog = true },
+                enabled = availableModels.isNotEmpty(),
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = if (availableModels.isNotEmpty()) "选择模型 (${availableModels.size})" else "选择模型",
+                    fontSize = 12.sp,
+                    maxLines = 1
+                )
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(12.dp))
+        Text("自定义分析偏好（可选）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = glass.textPrimary)
+        Spacer(Modifier.height(5.dp))
         OutlinedTextField(
             value = promptInput,
             onValueChange = { promptInput = it },
-            label = { Text("自定义分析偏好（可选）") },
             placeholder = { Text("如：重点分析如何减少赖床、给出简洁 3 条建议") },
-            maxLines = 2,
+            maxLines = 3,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp)
         )
 
-        Spacer(Modifier.height(12.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton(
-                onClick = { onSaveConfig(buildCurrentConfig()) },
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp)
-            ) { Text("保存配置", fontSize = 13.sp, maxLines = 1) }
-
-            Button(
-                onClick = { onTestConnection(buildCurrentConfig()) },
-                enabled = !aiLoading,
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp)
+        if (draftTestState.message.isNotBlank()) {
+            Spacer(Modifier.height(10.dp))
+            val pillBg = when (draftTestState.success) {
+                true -> glass.refreshedBg
+                false -> glass.heavyBg
+                null -> glass.chipSurface
+            }
+            val pillFg = when (draftTestState.success) {
+                true -> StatusRefreshed
+                false -> StatusHeavy
+                null -> glass.textPrimary
+            }
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = pillBg,
+                border = BorderStroke(1.dp, pillFg.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                if (aiLoading) {
-                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                    Spacer(Modifier.width(6.dp))
-                }
-                Text("测试连通性", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(
+                    text = "● ${draftTestState.message}",
+                    fontSize = 12.sp,
+                    color = pillFg,
+                    lineHeight = 18.sp,
+                    modifier = Modifier.padding(10.dp)
+                )
             }
         }
 
-        if (!aiTestStatus.isNullOrBlank()) {
-            Spacer(Modifier.height(10.dp))
-            Surface(shape = RoundedCornerShape(12.dp), color = glass.chipSurface, modifier = Modifier.fillMaxWidth()) {
-                Text(aiTestStatus, fontSize = 12.sp, color = glass.textPrimary, lineHeight = 18.sp, modifier = Modifier.padding(10.dp))
+        Spacer(Modifier.height(14.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(
+                onClick = { onTestDraft(buildDraft()) },
+                enabled = !draftTestState.isTesting,
+                modifier = Modifier.weight(1f).height(46.dp),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+            ) {
+                if (draftTestState.isTesting) {
+                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text("测试连通性", fontSize = 13.sp, maxLines = 1)
+            }
+            Button(
+                onClick = { onSave(buildDraft()) },
+                enabled = baseUrlInput.isNotBlank() && modelInput.isNotBlank(),
+                modifier = Modifier.weight(1f).height(46.dp),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+            ) {
+                Text("保存配置", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
         }
     }
 
+    // 高不透明度磨砂「选择模型」弹窗（防止与底层文字重叠）
     if (showModelPickerDialog && availableModels.isNotEmpty()) {
-        AlertDialog(
+        Dialog(
             onDismissRequest = { showModelPickerDialog = false },
-            title = { Text("选择当前 Key 可用模型") },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .heightIn(max = 360.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    availableModels.forEach { m ->
-                        val isSel = m == modelInput.trim()
-                        Surface(
-                            onClick = {
-                                modelInput = m
-                                onSaveConfig(buildCurrentConfig().copy(modelName = m))
-                                showModelPickerDialog = false
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isSel) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else glass.chipSurface,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = m,
-                                fontSize = 13.sp,
-                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isSel) MaterialTheme.colorScheme.primary else glass.textPrimary,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                            )
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            val shape = RoundedCornerShape(26.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .heightIn(max = 520.dp)
+                    .clip(shape)
+                    .background(Brush.verticalGradient(listOf(glass.dialogFillTop, glass.dialogFillBottom)))
+                    .border(1.2.dp, glass.dialogBorder, shape)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(18.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("选择当前 Key 可用模型", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                        IconButton(onClick = { showModelPickerDialog = false }, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "关闭", tint = glass.textSecondary)
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        availableModels.forEach { m ->
+                            val isSel = m == modelInput.trim()
+                            Surface(
+                                onClick = {
+                                    modelInput = m
+                                    showModelPickerDialog = false
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSel) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else glass.chipSurface,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = m,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (isSel) MaterialTheme.colorScheme.primary else glass.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                )
+                            }
                         }
                     }
                 }
-            },
+            }
+        }
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("确认删除「${initialProfile.name}」？") },
+            text = { Text("删除后该配置的接口地址与本地密钥将被移除，已生成的历史 AI 睡眠报告不受影响。") },
             confirmButton = {
-                TextButton(onClick = { showModelPickerDialog = false }) { Text("关闭") }
+                TextButton(onClick = {
+                    showDeleteConfirm = false
+                    onDelete()
+                }) { Text("确认删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("取消") }
+            }
+        )
+    }
+
+    if (showUnsavedConfirm) {
+        AlertDialog(
+            onDismissRequest = { showUnsavedConfirm = false },
+            title = { Text("放弃未保存的修改？") },
+            text = { Text("您刚才修改了模型参数但尚未点击「保存配置」，确定返回吗？") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showUnsavedConfirm = false
+                    onSave(buildDraft())
+                }) { Text("保存并返回", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showUnsavedConfirm = false
+                    onBack()
+                }) { Text("直接放弃") }
             }
         )
     }
@@ -1119,7 +1747,7 @@ private fun WidgetsSubPage(onMessage: (String) -> Unit) {
 }
 
 // ==============================================================================
-// 二级页 4：数据备份与恢复（完整 JSON 迁移 + CSV 表格）
+// 二级页 4：数据备份与恢复
 // ==============================================================================
 
 @Composable
@@ -1221,17 +1849,17 @@ private fun RitualsSubPage(
 private fun AboutLegalSubPage() {
     val glass = LocalGlassColors.current
     GlassCard {
-        Text("小星眠 · LittleStarSleep v2.2.1", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
+        Text("小星眠 · LittleStarSleep v2.3.0", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
         Spacer(Modifier.height(4.dp))
-        Text("版本代号：Build 7 · 多宝宝家庭离线睡眠追踪与 AI 作息助手", fontSize = 12.sp, color = glass.textSecondary)
+        Text("版本代号：Build 8 · 多宝宝家庭离线睡眠追踪与多模型 AI 作息助手", fontSize = 12.sp, color = glass.textSecondary)
         HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = glass.glassBorder)
 
         Text("一、隐私与本地数据声明", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = glass.textPrimary)
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "1. 本软件默认完全离线运行，所有宝宝档案、每日睡眠记录、AI 历史报告及 API Key 均仅保存在您本机设备中，软件开发者不架设云端服务器，不收集、不上传、不共享您的任何个人及儿童数据。\n" +
+            text = "1. 本软件默认完全离线运行，所有宝宝档案、每日睡眠记录、AI 历史报告及各模型 API Key 均仅保存在您本机设备中，软件开发者不架设云端服务器，不收集、不上传、不共享您的任何个人及儿童数据。\n" +
                 "2. 仅当您主动点击「拉取可用模型」「测试连通性」或「生成 AI 报告」时，应用才会向您自行配置的第三方模型接口发起网络请求，相关数据处理遵循对应服务商隐私条款。\n" +
-                "3. 导出的 JSON 完整备份文件默认自动剔除您的 AI API Key，防止密钥随备份文件外泄。",
+                "3. 导出的 JSON 完整备份文件默认自动剔除您的所有 AI API Key，防止密钥随备份文件外泄。",
             fontSize = 12.sp,
             lineHeight = 19.sp,
             color = glass.textSecondary
@@ -1261,7 +1889,7 @@ private fun AboutLegalSubPage() {
 }
 
 // ==============================================================================
-// 精装毛玻璃「添加 / 编辑宝宝」弹窗（保留 v2.1 系统锁定「-」纯数字出生日期与 3×2 头像网格）
+// 精装高不透明度毛玻璃「添加 / 编辑宝宝」弹窗
 // ==============================================================================
 
 @Composable

@@ -1,12 +1,16 @@
 package com.littlestar.sleep
 
+import com.littlestar.sleep.data.AiModelProfile
+import com.littlestar.sleep.data.AiProfileCodec
 import com.littlestar.sleep.data.AiProtocolType
+import com.littlestar.sleep.data.AiProviderPreset
 import com.littlestar.sleep.data.AiReportRecord
 import com.littlestar.sleep.data.BabyProfile
 import com.littlestar.sleep.data.BedtimeReminderSettings
 import com.littlestar.sleep.data.MorningReminderSettings
 import com.littlestar.sleep.data.NapEntry
 import com.littlestar.sleep.data.NightWakingEntry
+import com.littlestar.sleep.data.SleepDatabase
 import com.littlestar.sleep.data.SleepExtrasCodec
 import com.littlestar.sleep.data.SleepRecord
 import com.littlestar.sleep.data.ThemeMode
@@ -32,6 +36,67 @@ import java.time.LocalTime
 class SleepCoreTest {
 
     @Test
+    fun aiPresetsContainOnlyFourCleanTemplatesAndGracefullyMapLegacyIds() {
+        assertEquals(4, AiProviderPreset.entries.size)
+        assertEquals(
+            listOf("deepseek", "openai", "gemini", "custom"),
+            AiProviderPreset.entries.map { it.id }
+        )
+        assertEquals(AiProviderPreset.CUSTOM, AiProviderPreset.fromId("qwen"))
+        assertEquals(AiProviderPreset.CUSTOM, AiProviderPreset.fromId("siliconflow"))
+    }
+
+    @Test
+    fun aiProfileCodecRoundTripsMultipleIndependentProfilesAndMasksKeys() {
+        val p1 = AiModelProfile(
+            id = "prof-1",
+            name = "DeepSeek 官方 R1",
+            presetId = AiProviderPreset.DEEPSEEK.id,
+            protocolId = AiProtocolType.OPENAI_COMPAT.id,
+            baseUrl = "https://api.deepseek.com",
+            apiKey = "sk-1234567890abcdefv3r1",
+            modelName = "deepseek-reasoner",
+            customPrompt = "简洁3条建议",
+            lastTestSuccess = true,
+            lastLatencyMs = 128L,
+            lastTestMessage = "连通正常 · 128ms"
+        )
+        val p2 = AiModelProfile(
+            id = "prof-2",
+            name = "自定义中转 API",
+            presetId = AiProviderPreset.CUSTOM.id,
+            protocolId = AiProtocolType.GEMINI_NATIVE.id,
+            baseUrl = "https://relay.example.com",
+            apiKey = "AIzaSyExampleKey9988",
+            modelName = "gemini-2.5-flash"
+        )
+
+        val encoded = AiProfileCodec.encodeList(listOf(p1, p2))
+        val decoded = AiProfileCodec.decodeList(encoded)
+        assertEquals(2, decoded.size)
+        assertEquals("DeepSeek 官方 R1", decoded[0].name)
+        assertEquals("sk-1234567890abcdefv3r1", decoded[0].apiKey)
+        assertEquals(true, decoded[0].lastTestSuccess)
+        assertEquals(128L, decoded[0].lastLatencyMs)
+        assertEquals("AIzaSyExampleKey9988", decoded[1].apiKey)
+        assertEquals(AiProtocolType.GEMINI_NATIVE, decoded[1].protocol)
+
+        val masked = p1.maskedApiKey()
+        assertTrue(masked.startsWith("sk-12"))
+        assertTrue(masked.endsWith("v3r1"))
+        assertFalse(masked.contains("67890"))
+        assertEquals("api.deepseek.com", p1.displayHost())
+        assertEquals("relay.example.com", p2.displayHost())
+    }
+
+    @Test
+    fun databaseVersionAndMigrationGuardrailAreIntact() {
+        assertEquals(3, SleepDatabase.CURRENT_DB_VERSION)
+        assertEquals(2, SleepDatabase.MIGRATION_2_3.startVersion)
+        assertEquals(3, SleepDatabase.MIGRATION_2_3.endVersion)
+    }
+
+    @Test
     fun crossMidnightAndAfterMidnightTargetDateWorkCorrectly() {
         val bed = TimeUtils.nightClockToOffsetMinutes(23, 45)
         val sleep = TimeUtils.nightClockToOffsetMinutes(0, 15)
@@ -39,9 +104,9 @@ class SleepCoreTest {
         assertEquals("23:45", TimeUtils.formatOffsetMinutes(bed))
         assertEquals("00:15", TimeUtils.formatOffsetMinutes(sleep))
 
-        val date = LocalDate.of(2026, 12, 29)
-        assertEquals(LocalDate.of(2026, 12, 28), TimeUtils.currentSleepTargetDate(date, LocalTime.of(1, 20)))
-        assertEquals(LocalDate.of(2026, 12, 29), TimeUtils.currentSleepTargetDate(date, LocalTime.of(20, 30)))
+        val date = LocalDate.of(2026, 12, 30)
+        assertEquals(LocalDate.of(2026, 12, 29), TimeUtils.currentSleepTargetDate(date, LocalTime.of(1, 20)))
+        assertEquals(LocalDate.of(2026, 12, 30), TimeUtils.currentSleepTargetDate(date, LocalTime.of(20, 30)))
     }
 
     @Test
@@ -49,10 +114,6 @@ class SleepCoreTest {
         assertEquals(
             "https://api.deepseek.com/v1/chat/completions",
             AiSleepClient.buildChatEndpointUrl("https://api.deepseek.com/", AiProtocolType.OPENAI_COMPAT, "deepseek-chat")
-        )
-        assertEquals(
-            "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
-            AiSleepClient.buildChatEndpointUrl("https://dashscope.aliyuncs.com/compatible-mode/v1", AiProtocolType.OPENAI_COMPAT, "qwen-plus")
         )
         assertEquals(
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
@@ -66,12 +127,11 @@ class SleepCoreTest {
 
     @Test
     fun specialDaysAreExcludedFromOptimalCalculation() {
-        val today = LocalDate.of(2026, 12, 29)
+        val today = LocalDate.of(2026, 12, 30)
         val recs = listOf(
             SleepRecord(1L, "2026-12-24", TimeUtils.nightClockToOffsetMinutes(20, 40), TimeUtils.nightClockToOffsetMinutes(21, 0), wakeUpStatusCode = WakeUpStatus.REFRESHED.code),
             SleepRecord(1L, "2026-12-25", TimeUtils.nightClockToOffsetMinutes(20, 45), TimeUtils.nightClockToOffsetMinutes(21, 5), wakeUpStatusCode = WakeUpStatus.REFRESHED.code),
             SleepRecord(1L, "2026-12-26", TimeUtils.nightClockToOffsetMinutes(20, 40), TimeUtils.nightClockToOffsetMinutes(21, 0), wakeUpStatusCode = WakeUpStatus.REFRESHED.code),
-            // 发烧晚睡特殊日：不应拉偏最佳作息
             SleepRecord(1L, "2026-12-27", TimeUtils.nightClockToOffsetMinutes(23, 30), TimeUtils.nightClockToOffsetMinutes(0, 15), wakeUpStatusCode = WakeUpStatus.HEAVY_RELUCTANCE.code, excludeFromAnalysis = true)
         )
         val res = SleepAnalyzer.analyze(recs, babyAgeMonths = 36, today = today)
@@ -83,11 +143,11 @@ class SleepCoreTest {
 
     @Test
     fun birthDateLockedDashHelperValidatesAndMapsOffsetsSafely() {
-        val today = LocalDate.of(2026, 12, 29)
-        assertEquals("20230601", BirthDateHelper.extractDigits("2023-06-01"))
-        val valid = BirthDateHelper.validate("20230601", today)
+        val today = LocalDate.of(2026, 12, 30)
+        assertEquals("20230810", BirthDateHelper.extractDigits("2023-08-10"))
+        val valid = BirthDateHelper.validate("20230810", today)
         assertTrue(valid is BirthDateValidation.Valid)
-        assertEquals("2023-06-01", (valid as BirthDateValidation.Valid).formattedDate)
+        assertEquals("2023-08-10", (valid as BirthDateValidation.Valid).formattedDate)
 
         for (len in 0..8) {
             for (origOffset in 0..len) {
@@ -116,7 +176,7 @@ class SleepCoreTest {
     @Test
     fun fullBackupCodecExcludesApiKeyFlagAndPreservesSpecialFlag() {
         val payload = FullBackupPayload(
-            babies = listOf(BabyProfile(id = 1L, name = "旺仔", gender = "男宝", birthDate = "2023-06-01")),
+            babies = listOf(BabyProfile(id = 1L, name = "旺仔", gender = "男宝", birthDate = "2023-08-10")),
             records = listOf(SleepRecord(1L, "2026-12-28", 525, 545, wakeUpStatusCode = 1, excludeFromAnalysis = true)),
             aiReports = listOf(AiReportRecord(babyId = 1L, rangeDays = 7, modelName = "deepseek-chat", content = "### 良好")),
             ritualSteps = listOf("洗漱", "绘本"),

@@ -10,16 +10,18 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 @Database(
     entities = [BabyProfile::class, SleepRecord::class, AiReportRecord::class],
     version = 3,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class SleepDatabase : RoomDatabase() {
     abstract fun sleepDao(): SleepDao
 
     companion object {
+        const val CURRENT_DB_VERSION = 3
+
         @Volatile
         private var INSTANCE: SleepDatabase? = null
 
-        private val MIGRATION_2_3 = object : Migration(2, 3) {
+        internal val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     "ALTER TABLE sleep_records ADD COLUMN excludeFromAnalysis INTEGER NOT NULL DEFAULT 0"
@@ -35,7 +37,8 @@ abstract class SleepDatabase : RoomDatabase() {
                     "little_star_sleep.db"
                 )
                     .addMigrations(MIGRATION_2_3)
-                    .fallbackToDestructiveMigration()
+                    // 仅允许极早期 v1 触发重建，v2/v3 及后续任何遗漏迁移都会立即暴露，绝不静默删库
+                    .fallbackToDestructiveMigrationFrom(1)
                     .build()
                     .also { INSTANCE = it }
             }

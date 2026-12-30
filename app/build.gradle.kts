@@ -13,8 +13,8 @@ android {
         applicationId = "com.littlestar.sleep"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "2.2.1"
+        versionCode = 8
+        versionName = "2.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -41,6 +41,10 @@ android {
     buildFeatures {
         compose = true
     }
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {
@@ -70,7 +74,7 @@ dependencies {
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    // Unit Testing
+    // Unit Testing (include real org.json so JSON codecs run on JVM without Android stubs)
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 

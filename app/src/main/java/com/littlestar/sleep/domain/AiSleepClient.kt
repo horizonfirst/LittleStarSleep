@@ -1,6 +1,6 @@
 package com.littlestar.sleep.domain
 
-import com.littlestar.sleep.data.AiModelConfig
+import com.littlestar.sleep.data.AiModelProfile
 import com.littlestar.sleep.data.AiProtocolType
 import com.littlestar.sleep.data.BabyProfile
 import com.littlestar.sleep.data.SleepRecord
@@ -19,7 +19,8 @@ import java.net.UnknownHostException
 
 data class AiCallResult(
     val success: Boolean,
-    val content: String
+    val content: String,
+    val latencyMs: Long = 0L
 )
 
 data class AiModelsResult(
@@ -30,15 +31,12 @@ data class AiModelsResult(
 
 /**
  * 双协议 AI 客户端（OpenAI 兼容 + Gemini 原生），零第三方网络依赖：
- * - 安全 URL 路径拼接（自动去重斜杠、自动补全 /v1 或 /v1beta，防止漏填路径报 404）
+ * - 安全 URL 路径拼接与实时预览
  * - 支持一键拉取当前 Key 可用模型列表
- * - 放宽思考型/推理型模型输出 token 上限，精准诊断 401/403/404/429/截断/超时
+ * - 精准记录响应延迟（ms），放宽思考型/推理型模型输出 token 上限
  */
 object AiSleepClient {
 
-    /**
-     * 安全拼接最终对话请求地址（供实际请求与界面实时预览）
-     */
     fun buildChatEndpointUrl(
         baseUrl: String,
         protocol: AiProtocolType,
@@ -74,9 +72,6 @@ object AiSleepClient {
         }
     }
 
-    /**
-     * 安全拼接拉取模型列表地址
-     */
     fun buildModelsEndpointUrl(baseUrl: String, protocol: AiProtocolType): String {
         val clean = baseUrl.trim().trimEnd('/')
         if (clean.isEmpty()) return ""
@@ -108,17 +103,17 @@ object AiSleepClient {
         }
     }
 
-    suspend fun fetchAvailableModels(config: AiModelConfig): AiModelsResult = withContext(Dispatchers.IO) {
-        if (config.baseUrl.isBlank() || config.apiKey.isBlank()) {
+    suspend fun fetchAvailableModels(profile: AiModelProfile): AiModelsResult = withContext(Dispatchers.IO) {
+        if (profile.baseUrl.isBlank() || profile.apiKey.isBlank()) {
             return@withContext AiModelsResult(false, emptyList(), "请先填写接口地址 (Base URL) 和 API Key，再拉取可用模型。")
         }
 
         var conn: HttpURLConnection? = null
         return@withContext try {
-            val baseEndpoint = buildModelsEndpointUrl(config.baseUrl, config.protocol)
-            val fullUrl = if (config.protocol == AiProtocolType.GEMINI_NATIVE) {
+            val baseEndpoint = buildModelsEndpointUrl(profile.baseUrl, profile.protocol)
+            val fullUrl = if (profile.protocol == AiProtocolType.GEMINI_NATIVE) {
                 val sep = if (baseEndpoint.contains("?")) "&" else "?"
-                "$baseEndpoint${sep}key=${URLEncoder.encode(config.apiKey.trim(), "UTF-8")}"
+                "$baseEndpoint${sep}key=${URLEncoder.encode(profile.apiKey.trim(), "UTF-8")}"
             } else {
                 baseEndpoint
             }
@@ -128,8 +123,8 @@ object AiSleepClient {
                 connectTimeout = 15000
                 readTimeout = 20000
                 setRequestProperty("Accept", "application/json")
-                if (config.protocol == AiProtocolType.OPENAI_COMPAT) {
-                    setRequestProperty("Authorization", "Bearer ${config.apiKey.trim()}")
+                if (profile.protocol == AiProtocolType.OPENAI_COMPAT) {
+                    setRequestProperty("Authorization", "Bearer ${profile.apiKey.trim()}")
                 }
             }
 
@@ -144,7 +139,7 @@ object AiSleepClient {
             val root = JSONObject(body)
             val list = mutableListOf<String>()
 
-            if (config.protocol == AiProtocolType.GEMINI_NATIVE) {
+            if (profile.protocol == AiProtocolType.GEMINI_NATIVE) {
                 val arr = root.optJSONArray("models")
                 if (arr != null) {
                     for (i in 0 until arr.length()) {
@@ -193,27 +188,30 @@ object AiSleepClient {
         }
     }
 
-    suspend fun testConnection(config: AiModelConfig): AiCallResult = withContext(Dispatchers.IO) {
-        if (!config.isConfigured) {
+    suspend fun testConnection(profile: AiModelProfile): AiCallResult = withContext(Dispatchers.IO) {
+        if (!profile.isConfigured) {
             return@withContext AiCallResult(false, "请先完整填写接口地址 (Base URL)、API Key 和模型名称。")
         }
-        requestCompletion(
-            config = config,
+        val started = System.currentTimeMillis()
+        val res = requestCompletion(
+            profile = profile,
             systemPrompt = "你是一个简洁的连通性测试助手。",
             userPrompt = "请只回复四个字：连接成功",
             maxOutputTokens = 256
         )
+        val elapsed = (System.currentTimeMillis() - started).coerceAtLeast(1L)
+        res.copy(latencyMs = elapsed)
     }
 
     suspend fun generateSleepReport(
-        config: AiModelConfig,
+        profile: AiModelProfile?,
         baby: BabyProfile,
         records: List<SleepRecord>,
         analysis: OptimalSleepAnalysis,
         rangeDays: Int
     ): AiCallResult = withContext(Dispatchers.IO) {
-        if (!config.isConfigured) {
-            return@withContext AiCallResult(false, "尚未配置 AI 模型。请前往「我的 → AI 模型配置」填入接口地址与 API Key。")
+        if (profile == null || !profile.isConfigured) {
+            return@withContext AiCallResult(false, "尚未配置可用 AI 模型。请前往「我的 → AI 模型配置」新增并启用模型。")
         }
         if (records.isEmpty()) {
             return@withContext AiCallResult(false, "当前宝宝还没有睡眠记录，先记录几天数据再来生成 AI 分析吧。")
@@ -234,8 +232,8 @@ object AiSleepClient {
 末尾附一句提醒：以上分析仅供参考，如存在持续打鼾、呼吸暂停或严重睡眠异常请咨询儿科医生。
         """.trimIndent()
 
-        val systemPrompt = if (config.customPrompt.isNotBlank()) {
-            "$defaultSystem\n\n用户补充偏好：${config.customPrompt}"
+        val systemPrompt = if (profile.customPrompt.isNotBlank()) {
+            "$defaultSystem\n\n用户补充偏好：${profile.customPrompt}"
         } else {
             defaultSystem
         }
@@ -268,35 +266,37 @@ object AiSleepClient {
             }
         }
 
-        requestCompletion(
-            config = config,
+        val started = System.currentTimeMillis()
+        val res = requestCompletion(
+            profile = profile,
             systemPrompt = systemPrompt,
             userPrompt = dataSummary,
             maxOutputTokens = 4096
         )
+        res.copy(latencyMs = (System.currentTimeMillis() - started).coerceAtLeast(1L))
     }
 
     private fun requestCompletion(
-        config: AiModelConfig,
+        profile: AiModelProfile,
         systemPrompt: String,
         userPrompt: String,
         maxOutputTokens: Int
     ): AiCallResult {
-        return when (config.protocol) {
-            AiProtocolType.OPENAI_COMPAT -> requestOpenAiCompat(config, systemPrompt, userPrompt, maxOutputTokens)
-            AiProtocolType.GEMINI_NATIVE -> requestGeminiNative(config, systemPrompt, userPrompt, maxOutputTokens)
+        return when (profile.protocol) {
+            AiProtocolType.OPENAI_COMPAT -> requestOpenAiCompat(profile, systemPrompt, userPrompt, maxOutputTokens)
+            AiProtocolType.GEMINI_NATIVE -> requestGeminiNative(profile, systemPrompt, userPrompt, maxOutputTokens)
         }
     }
 
     private fun requestOpenAiCompat(
-        config: AiModelConfig,
+        profile: AiModelProfile,
         systemPrompt: String,
         userPrompt: String,
         maxOutputTokens: Int
     ): AiCallResult {
         var conn: HttpURLConnection? = null
         return try {
-            val endpoint = buildChatEndpointUrl(config.baseUrl, AiProtocolType.OPENAI_COMPAT, config.modelName)
+            val endpoint = buildChatEndpointUrl(profile.baseUrl, AiProtocolType.OPENAI_COMPAT, profile.modelName)
             conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 20000
@@ -304,7 +304,7 @@ object AiSleepClient {
                 doOutput = true
                 doInput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                setRequestProperty("Authorization", "Bearer ${config.apiKey.trim()}")
+                setRequestProperty("Authorization", "Bearer ${profile.apiKey.trim()}")
             }
 
             val messages = JSONArray().apply {
@@ -312,7 +312,7 @@ object AiSleepClient {
                 put(JSONObject().put("role", "user").put("content", userPrompt))
             }
             val payload = JSONObject().apply {
-                put("model", config.modelName.trim())
+                put("model", profile.modelName.trim())
                 put("messages", messages)
                 put("temperature", 0.6)
                 put("max_tokens", maxOutputTokens)
@@ -338,7 +338,7 @@ object AiSleepClient {
             when {
                 contentText.isNotBlank() -> AiCallResult(true, contentText)
                 reasoningText.isNotBlank() && finishReason == "length" ->
-                    AiCallResult(false, "思考模型在推理阶段耗尽输出额度（finish_reason=length），请尝试更换非思考型模型（如 chat / flash 系列）。")
+                    AiCallResult(false, "思考模型在推理阶段耗尽输出额度（finish_reason=length），建议更换常规 chat / flash 系列模型。")
                 reasoningText.isNotBlank() -> AiCallResult(true, reasoningText)
                 else -> AiCallResult(false, "接口返回 HTTP $code 但正文为空（finish_reason=$finishReason），请确认协议类型和模型名称是否匹配。")
             }
@@ -350,16 +350,16 @@ object AiSleepClient {
     }
 
     private fun requestGeminiNative(
-        config: AiModelConfig,
+        profile: AiModelProfile,
         systemPrompt: String,
         userPrompt: String,
         maxOutputTokens: Int
     ): AiCallResult {
         var conn: HttpURLConnection? = null
         return try {
-            val endpoint = buildChatEndpointUrl(config.baseUrl, AiProtocolType.GEMINI_NATIVE, config.modelName)
+            val endpoint = buildChatEndpointUrl(profile.baseUrl, AiProtocolType.GEMINI_NATIVE, profile.modelName)
             val sep = if (endpoint.contains("?")) "&" else "?"
-            val urlWithKey = "$endpoint${sep}key=${URLEncoder.encode(config.apiKey.trim(), "UTF-8")}"
+            val urlWithKey = "$endpoint${sep}key=${URLEncoder.encode(profile.apiKey.trim(), "UTF-8")}"
 
             conn = (URL(urlWithKey).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -419,7 +419,7 @@ object AiSleepClient {
                 finalContent.isNotBlank() -> AiCallResult(true, finalContent)
                 finishReason == "MAX_TOKENS" ->
                     AiCallResult(false, "模型思考消耗了全部输出额度（MAX_TOKENS），建议切换为 flash 系列模型。")
-                else -> AiCallResult(false, "Gemini 返回内容为空（finishReason=$finishReason），请点击「一键拉取可用模型」核对当前 Key 支持的模型名。")
+                else -> AiCallResult(false, "Gemini 返回内容为空（finishReason=$finishReason），请点击「拉取可用模型」核对当前 Key 支持的模型名。")
             }
         } catch (e: Exception) {
             AiCallResult(false, diagnoseNetworkException(e))
@@ -458,7 +458,7 @@ object AiSleepClient {
             401 -> "API Key 无效或已过期（HTTP 401），请核对 Key 是否有多余空格。"
             403 -> "无权访问该模型或地区受限（HTTP 403）。"
             404 -> "接口地址或模型名称不存在（HTTP 404），请核对下方完整请求路径，或先点「拉取可用模型」。"
-            429 -> "请求过于频繁或账号额度已用尽（HTTP 429），请稍后再试或更换有额度的模型。"
+            429 -> "请求过于频繁或账号额度已用尽（HTTP 429），可在列表切换备用模型重试。"
             in 500..599 -> "模型服务端暂时异常（HTTP $code），请稍后重试。"
             else -> "请求失败（HTTP $code）。"
         }
@@ -467,7 +467,7 @@ object AiSleepClient {
 
     private fun diagnoseNetworkException(e: Exception): String {
         return when (e) {
-            is SocketTimeoutException -> "连接超时：请检查手机网络；如使用 OpenAI / Gemini 官方接口，国内环境需开启代理或改用 DeepSeek / 通义千问。"
+            is SocketTimeoutException -> "连接超时：请检查手机网络；如使用 OpenAI / Gemini 官方接口，国内环境需开启代理或切换 DeepSeek / 自定义中转。"
             is UnknownHostException -> "无法解析域名：请检查接口地址 (Base URL) 是否拼写正确，以及当前网络是否通畅。"
             else -> "网络请求异常：${e.localizedMessage ?: e.javaClass.simpleName}"
         }

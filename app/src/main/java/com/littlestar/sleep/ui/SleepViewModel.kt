@@ -4,9 +4,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.littlestar.sleep.data.AiModelConfig
-import com.littlestar.sleep.data.AiProtocolType
-import com.littlestar.sleep.data.AiProviderPreset
+import com.littlestar.sleep.data.AiModelProfile
 import com.littlestar.sleep.data.AiReportRecord
 import com.littlestar.sleep.data.AppPreferences
 import com.littlestar.sleep.data.BabyAvatar
@@ -73,6 +71,13 @@ data class RecordEditorState(
     val isExistingRecord: Boolean = false
 )
 
+data class AiDraftTestState(
+    val isTesting: Boolean = false,
+    val success: Boolean? = null,
+    val latencyMs: Long? = null,
+    val message: String = ""
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class SleepViewModel(
     private val appContext: Context,
@@ -126,7 +131,6 @@ class SleepViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
-    /** 最近一次记录过的白天午睡（用于「一键复用上次午睡」） */
     val lastKnownNap: StateFlow<NapEntry?> = allRecords
         .map { list -> list.firstOrNull { it.naps.isNotEmpty() }?.naps?.firstOrNull() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
@@ -164,14 +168,31 @@ class SleepViewModel(
     private val _nextMorningReminderLabel = MutableStateFlow<String?>(null)
     val nextMorningReminderLabel: StateFlow<String?> = _nextMorningReminderLabel.asStateFlow()
 
-    private val _aiConfig = MutableStateFlow(AppPreferences.getAiConfig(appContext))
-    val aiConfig: StateFlow<AiModelConfig> = _aiConfig.asStateFlow()
+    // ==================== CC-Switch 多 AI 模型档案状态 ====================
+    private val _aiProfiles = MutableStateFlow(AppPreferences.getAiProfiles(appContext))
+    val aiProfiles: StateFlow<List<AiModelProfile>> = _aiProfiles.asStateFlow()
 
-    private val _aiLoading = MutableStateFlow(false)
-    val aiLoading: StateFlow<Boolean> = _aiLoading.asStateFlow()
+    private val _activeAiProfileId = MutableStateFlow(
+        AppPreferences.getActiveAiProfileId(appContext)
+            ?: _aiProfiles.value.firstOrNull()?.id
+    )
+    val activeAiProfileId: StateFlow<String?> = _activeAiProfileId.asStateFlow()
 
-    private val _aiTestStatus = MutableStateFlow<String?>(null)
-    val aiTestStatus: StateFlow<String?> = _aiTestStatus.asStateFlow()
+    val activeAiProfile: StateFlow<AiModelProfile?> = combine(aiProfiles, activeAiProfileId) { list, id ->
+        list.firstOrNull { it.id == id } ?: list.firstOrNull()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), _aiProfiles.value.firstOrNull())
+
+    private val _testingProfileIds = MutableStateFlow<Set<String>>(emptySet())
+    val testingProfileIds: StateFlow<Set<String>> = _testingProfileIds.asStateFlow()
+
+    private val _aiBatchTesting = MutableStateFlow(false)
+    val aiBatchTesting: StateFlow<Boolean> = _aiBatchTesting.asStateFlow()
+
+    private val _aiReportLoading = MutableStateFlow(false)
+    val aiReportLoading: StateFlow<Boolean> = _aiReportLoading.asStateFlow()
+
+    private val _aiDraftTestState = MutableStateFlow(AiDraftTestState())
+    val aiDraftTestState: StateFlow<AiDraftTestState> = _aiDraftTestState.asStateFlow()
 
     private val _availableAiModels = MutableStateFlow<List<String>>(emptyList())
     val availableAiModels: StateFlow<List<String>> = _availableAiModels.asStateFlow()
@@ -300,7 +321,7 @@ class SleepViewModel(
         _snackbarMessage.value = "睡前仪式清单已更新"
     }
 
-    // ==================== 每日记录编辑 + 自动静默保存 + 哄睡计时 + 午睡一键打卡 ====================
+    // ==================== 每日记录编辑 + 自动保存 ====================
 
     fun selectDate(date: LocalDate) {
         viewModelScope.launch {
@@ -370,31 +391,19 @@ class SleepViewModel(
             val now = LocalTime.now()
             _lastAutoSaveLabel.value = "已自动保存 ${TimeUtils.formatClock(now.hour, now.minute)}"
             SleepWidgetProvider.updateAllWidgetsAsync(appContext)
-            if (toastText != null) {
-                _snackbarMessage.value = toastText
-            }
+            if (toastText != null) _snackbarMessage.value = toastText
         }
     }
 
-    /** 一键点击「现在上床」：自动保存并启动「正在哄睡中」实时计时条 */
     fun quickCheckInBedtimeNow() {
         val nowOffset = TimeUtils.currentNightOffsetMinutes()
         val targetDate = TimeUtils.currentSleepTargetDate()
         val current = _editorState.value
-        val updatedState = if (current.selectedDate != targetDate) {
-            current.copy(
-                selectedDate = targetDate,
-                bedtimeMinutes = nowOffset,
-                sleepTimeMinutes = nowOffset
-            )
-        } else {
-            current.copy(
-                bedtimeMinutes = nowOffset,
-                sleepTimeMinutes = nowOffset
-            )
-        }
-        _editorState.value = updatedState
-
+        _editorState.value = current.copy(
+            selectedDate = targetDate,
+            bedtimeMinutes = nowOffset,
+            sleepTimeMinutes = nowOffset
+        )
         val babyId = activeBaby.value?.id ?: _activeBabyId.value
         val session = SoothingSession(
             babyId = babyId,
@@ -406,7 +415,6 @@ class SleepViewModel(
         persistEditorNow("已记录上床时间 ${TimeUtils.formatOffsetMinutes(nowOffset)}，开始哄睡计时")
     }
 
-    /** 一键点击「刚睡着」：自动结束哄睡计时并立即保存 */
     fun quickCheckInSleepNow() {
         val nowOffset = TimeUtils.currentNightOffsetMinutes()
         val current = _editorState.value
@@ -462,7 +470,6 @@ class SleepViewModel(
         persistEditorNow(if (excluded) "已标记为特殊日，将不拉偏最佳作息推算" else "已恢复参与最佳作息推算")
     }
 
-    /** 一键「开始小睡 / 刚睡醒」实时打卡 */
     fun toggleOngoingNapNow() {
         val existing = _ongoingNapSession.value
         val babyId = activeBaby.value?.id ?: _activeBabyId.value
@@ -470,7 +477,6 @@ class SleepViewModel(
         val nowDayMin = TimeUtils.dayClockToMinutes(now.hour, now.minute)
 
         if (existing != null && existing.babyId == babyId) {
-            // 结束当前小睡并写入当日记录
             AppPreferences.clearOngoingNapSession(appContext)
             _ongoingNapSession.value = null
             val endMin = nowDayMin.coerceAtLeast(existing.startDayMinutes)
@@ -496,9 +502,7 @@ class SleepViewModel(
             return
         }
         val entry = NapEntry(startDayMinutes, endDayMinutes.coerceAtLeast(startDayMinutes))
-        _editorState.value = current.copy(
-            naps = (current.naps + entry).sortedBy { it.startMinutes }
-        )
+        _editorState.value = current.copy(naps = (current.naps + entry).sortedBy { it.startMinutes })
         persistEditorNow()
     }
 
@@ -513,18 +517,14 @@ class SleepViewModel(
     fun addNightWaking(offsetMinutes: Int, reason: String) {
         val current = _editorState.value
         val entry = NightWakingEntry(offsetMinutes, reason.ifBlank { "其他" })
-        _editorState.value = current.copy(
-            nightWakings = (current.nightWakings + entry).sortedBy { it.timeOffsetMinutes }
-        )
+        _editorState.value = current.copy(nightWakings = (current.nightWakings + entry).sortedBy { it.timeOffsetMinutes })
         persistEditorNow()
     }
 
     fun removeNightWaking(index: Int) {
         val current = _editorState.value
         if (index in current.nightWakings.indices) {
-            _editorState.value = current.copy(
-                nightWakings = current.nightWakings.filterIndexed { i, _ -> i != index }
-            )
+            _editorState.value = current.copy(nightWakings = current.nightWakings.filterIndexed { i, _ -> i != index })
             persistEditorNow()
         }
     }
@@ -545,7 +545,6 @@ class SleepViewModel(
 
     fun updateNote(note: String) {
         _editorState.value = _editorState.value.copy(note = note)
-        // 输入备注防抖 600ms 后自动保存
         noteAutoSaveJob?.cancel()
         noteAutoSaveJob = viewModelScope.launch {
             delay(600)
@@ -560,12 +559,7 @@ class SleepViewModel(
 
     fun quickUpdateMorningStatus(record: SleepRecord, status: WakeUpStatus) {
         viewModelScope.launch {
-            repository.saveRecord(
-                record.copy(
-                    wakeUpStatusCode = status.code,
-                    updatedAt = System.currentTimeMillis()
-                )
-            )
+            repository.saveRecord(record.copy(wakeUpStatusCode = status.code, updatedAt = System.currentTimeMillis()))
             if (TimeUtils.formatDate(_editorState.value.selectedDate) == record.date) {
                 _editorState.value = _editorState.value.copy(wakeUpStatus = status)
             }
@@ -624,61 +618,194 @@ class SleepViewModel(
         }
     }
 
-    // ==================== AI 双协议配置、拉取模型与报告生成 ====================
+    // ==================== CC-Switch 多 AI 模型档案管理 ====================
 
-    fun applyAiPreset(preset: AiProviderPreset) {
-        val updated = _aiConfig.value.copy(
-            presetId = preset.id,
-            protocolId = preset.protocol.id,
-            baseUrl = preset.defaultBaseUrl,
-            modelName = preset.defaultModel
+    private fun persistAiProfiles(profiles: List<AiModelProfile>, activeId: String?) {
+        val resolvedActiveId = when {
+            activeId != null && profiles.any { it.id == activeId } -> activeId
+            else -> profiles.firstOrNull()?.id
+        }
+        _aiProfiles.value = profiles
+        _activeAiProfileId.value = resolvedActiveId
+        AppPreferences.setAiProfiles(appContext, profiles)
+        AppPreferences.setActiveAiProfileId(appContext, resolvedActiveId)
+    }
+
+    fun switchAiProfile(profileId: String) {
+        val target = _aiProfiles.value.firstOrNull { it.id == profileId } ?: return
+        persistAiProfiles(_aiProfiles.value, target.id)
+        _snackbarMessage.value = "已切换主力模型为「${target.name}」"
+    }
+
+    fun saveAiProfile(profile: AiModelProfile, makeActiveIfNew: Boolean = true) {
+        val cleaned = profile.copy(
+            name = profile.name.trim().ifBlank { profile.modelName.trim().ifBlank { "未命名模型" } },
+            baseUrl = profile.baseUrl.trim(),
+            apiKey = profile.apiKey.trim(),
+            modelName = profile.modelName.trim(),
+            customPrompt = profile.customPrompt.trim()
         )
-        _aiConfig.value = updated
+        val currentList = _aiProfiles.value
+        val existingIdx = currentList.indexOfFirst { it.id == cleaned.id }
+        val updatedList = if (existingIdx >= 0) {
+            currentList.toMutableList().apply { set(existingIdx, cleaned) }
+        } else {
+            currentList + cleaned
+        }
+        val nextActiveId = when {
+            existingIdx < 0 && (currentList.isEmpty() || makeActiveIfNew) -> cleaned.id
+            else -> _activeAiProfileId.value ?: cleaned.id
+        }
+        persistAiProfiles(updatedList, nextActiveId)
+        _snackbarMessage.value = if (existingIdx >= 0) {
+            "已更新模型配置「${cleaned.name}」"
+        } else {
+            "已保存新模型配置「${cleaned.name}」"
+        }
+    }
+
+    fun deleteAiProfile(profileId: String) {
+        val target = _aiProfiles.value.firstOrNull { it.id == profileId } ?: return
+        val remaining = _aiProfiles.value.filterNot { it.id == profileId }
+        val nextActive = if (_activeAiProfileId.value == profileId) remaining.firstOrNull()?.id else _activeAiProfileId.value
+        persistAiProfiles(remaining, nextActive)
+        _snackbarMessage.value = "已删除模型配置「${target.name}」"
+    }
+
+    fun resetAiEditorState(initial: AiModelProfile?) {
         _availableAiModels.value = emptyList()
-        AppPreferences.setAiConfig(appContext, updated)
+        _aiModelsLoading.value = false
+        _aiDraftTestState.value = if (initial?.lastTestSuccess != null) {
+            AiDraftTestState(
+                isTesting = false,
+                success = initial.lastTestSuccess,
+                latencyMs = initial.lastLatencyMs,
+                message = initial.lastTestMessage
+            )
+        } else {
+            AiDraftTestState()
+        }
     }
 
-    fun updateAiProtocol(protocol: AiProtocolType) {
-        val updated = _aiConfig.value.copy(protocolId = protocol.id)
-        _aiConfig.value = updated
-        AppPreferences.setAiConfig(appContext, updated)
-    }
-
-    fun saveAiConfig(config: AiModelConfig) {
-        _aiConfig.value = config
-        AppPreferences.setAiConfig(appContext, config)
-        _snackbarMessage.value = "AI 模型配置已保存在本地"
-    }
-
-    fun fetchAvailableAiModels(config: AiModelConfig) {
-        saveAiConfig(config)
+    fun fetchAvailableAiModels(draft: AiModelProfile) {
         viewModelScope.launch {
             _aiModelsLoading.value = true
-            _aiTestStatus.value = "正在拉取当前接口可用模型列表..."
-            val res = AiSleepClient.fetchAvailableModels(config)
+            _aiDraftTestState.value = AiDraftTestState(isTesting = true, message = "正在拉取当前接口可用模型列表...")
+            val res = AiSleepClient.fetchAvailableModels(draft)
             _aiModelsLoading.value = false
             if (res.success) {
                 _availableAiModels.value = res.models
-                _aiTestStatus.value = "${res.message}，点击下方模型名即可直接选用。"
+                _aiDraftTestState.value = AiDraftTestState(
+                    isTesting = false,
+                    success = true,
+                    message = "${res.message}，点击右侧「选择模型」直接勾选。"
+                )
             } else {
                 _availableAiModels.value = emptyList()
-                _aiTestStatus.value = res.message
+                _aiDraftTestState.value = AiDraftTestState(
+                    isTesting = false,
+                    success = false,
+                    message = res.message
+                )
             }
         }
     }
 
-    fun testAiConnection(config: AiModelConfig) {
-        saveAiConfig(config)
+    fun testDraftAiProfile(draft: AiModelProfile) {
         viewModelScope.launch {
-            _aiLoading.value = true
-            _aiTestStatus.value = "正在测试模型连通性..."
-            val res = AiSleepClient.testConnection(config)
-            _aiLoading.value = false
-            _aiTestStatus.value = if (res.success) {
-                "连接成功！模型回复：${res.content}"
+            _aiDraftTestState.value = AiDraftTestState(isTesting = true, message = "正在测试模型连通性...")
+            val res = AiSleepClient.testConnection(draft)
+            val msg = if (res.success) {
+                "连接成功！延迟 ${res.latencyMs}ms · 模型回复：${res.content}"
             } else {
                 res.content
             }
+            _aiDraftTestState.value = AiDraftTestState(
+                isTesting = false,
+                success = res.success,
+                latencyMs = if (res.success) res.latencyMs else null,
+                message = msg
+            )
+            // 如果测试的是已存在的档案且关键字段一致，顺带刷新列表卡片状态
+            val existingIdx = _aiProfiles.value.indexOfFirst { it.id == draft.id }
+            if (existingIdx >= 0) {
+                val existing = _aiProfiles.value[existingIdx]
+                if (existing.baseUrl == draft.baseUrl.trim() &&
+                    existing.apiKey == draft.apiKey.trim() &&
+                    existing.modelName == draft.modelName.trim() &&
+                    existing.protocolId == draft.protocolId
+                ) {
+                    val updated = existing.copy(
+                        lastTestSuccess = res.success,
+                        lastLatencyMs = if (res.success) res.latencyMs else null,
+                        lastTestMessage = msg
+                    )
+                    val list = _aiProfiles.value.toMutableList().apply { set(existingIdx, updated) }
+                    persistAiProfiles(list, _activeAiProfileId.value)
+                }
+            }
+        }
+    }
+
+    fun testSingleSavedProfile(profileId: String) {
+        val target = _aiProfiles.value.firstOrNull { it.id == profileId } ?: return
+        if (profileId in _testingProfileIds.value) return
+        viewModelScope.launch {
+            _testingProfileIds.value = _testingProfileIds.value + profileId
+            val res = AiSleepClient.testConnection(target)
+            val msg = if (res.success) {
+                "连通正常 · ${res.latencyMs}ms"
+            } else {
+                res.content
+            }
+            val list = _aiProfiles.value.map { item ->
+                if (item.id == profileId) {
+                    item.copy(
+                        lastTestSuccess = res.success,
+                        lastLatencyMs = if (res.success) res.latencyMs else null,
+                        lastTestMessage = msg
+                    )
+                } else item
+            }
+            persistAiProfiles(list, _activeAiProfileId.value)
+            _testingProfileIds.value = _testingProfileIds.value - profileId
+            _snackbarMessage.value = if (res.success) {
+                "「${target.name}」连接成功（延迟 ${res.latencyMs}ms）"
+            } else {
+                "「${target.name}」测试失败：${res.content.lineSequence().firstOrNull().orEmpty()}"
+            }
+        }
+    }
+
+    fun testAllSavedProfiles() {
+        val listSnapshot = _aiProfiles.value
+        if (listSnapshot.isEmpty()) {
+            _snackbarMessage.value = "请先新增至少一个 AI 模型配置"
+            return
+        }
+        if (_aiBatchTesting.value) return
+        viewModelScope.launch {
+            _aiBatchTesting.value = true
+            var okCount = 0
+            for (profile in listSnapshot) {
+                _testingProfileIds.value = _testingProfileIds.value + profile.id
+                val res = AiSleepClient.testConnection(profile)
+                if (res.success) okCount++
+                val msg = if (res.success) "连通正常 · ${res.latencyMs}ms" else res.content
+                val updated = _aiProfiles.value.map { item ->
+                    if (item.id == profile.id) {
+                        item.copy(
+                            lastTestSuccess = res.success,
+                            lastLatencyMs = if (res.success) res.latencyMs else null,
+                            lastTestMessage = msg
+                        )
+                    } else item
+                }
+                persistAiProfiles(updated, _activeAiProfileId.value)
+                _testingProfileIds.value = _testingProfileIds.value - profile.id
+            }
+            _aiBatchTesting.value = false
+            _snackbarMessage.value = "全部测试完成：$okCount / ${listSnapshot.size} 个模型连通正常"
         }
     }
 
@@ -688,29 +815,40 @@ class SleepViewModel(
             _snackbarMessage.value = "宝宝档案加载中，请稍后再试"
             return
         }
-        val config = _aiConfig.value
+        val profile = activeAiProfile.value
         val recs = allRecords.value
         val currentAnalysis = analysis.value
 
         viewModelScope.launch {
-            _aiLoading.value = true
+            _aiReportLoading.value = true
             val res = AiSleepClient.generateSleepReport(
-                config = config,
+                profile = profile,
                 baby = baby,
                 records = recs,
                 analysis = currentAnalysis,
                 rangeDays = rangeDays
             )
-            _aiLoading.value = false
-            if (res.success) {
+            _aiReportLoading.value = false
+            if (res.success && profile != null) {
                 repository.saveAiReport(
                     AiReportRecord(
                         babyId = baby.id,
                         rangeDays = rangeDays,
-                        modelName = config.modelName,
+                        modelName = "${profile.name} (${profile.modelName})",
                         content = res.content
                     )
                 )
+                // 顺便刷新该模型连通成功状态
+                val updated = _aiProfiles.value.map { item ->
+                    if (item.id == profile.id) {
+                        item.copy(
+                            lastTestSuccess = true,
+                            lastLatencyMs = res.latencyMs,
+                            lastTestMessage = "报告生成成功"
+                        )
+                    } else item
+                }
+                persistAiProfiles(updated, _activeAiProfileId.value)
                 _snackbarMessage.value = "AI 睡眠分析报告已生成并保存"
             } else {
                 _snackbarMessage.value = res.content
@@ -807,7 +945,7 @@ class SleepViewModel(
         }
     }
 
-    // ==================== JSON 完整备份恢复（换机/升级无损迁移，不含 API Key） ====================
+    // ==================== JSON 完整备份与恢复 ====================
 
     suspend fun buildFullBackupJson(): String = withContext(Dispatchers.IO) {
         val payload = FullBackupPayload(
@@ -827,15 +965,9 @@ class SleepViewModel(
         viewModelScope.launch {
             try {
                 val payload = withContext(Dispatchers.IO) { FullBackupCodec.decode(rawJson) }
-                if (payload.babies.isNotEmpty()) {
-                    repository.insertBabies(payload.babies)
-                }
-                if (payload.records.isNotEmpty()) {
-                    repository.saveRecords(payload.records)
-                }
-                if (payload.aiReports.isNotEmpty()) {
-                    repository.saveAiReports(payload.aiReports)
-                }
+                if (payload.babies.isNotEmpty()) repository.insertBabies(payload.babies)
+                if (payload.records.isNotEmpty()) repository.saveRecords(payload.records)
+                if (payload.aiReports.isNotEmpty()) repository.saveAiReports(payload.aiReports)
                 if (payload.ritualSteps.isNotEmpty()) {
                     _ritualSteps.value = payload.ritualSteps
                     AppPreferences.setRitualSteps(appContext, payload.ritualSteps)

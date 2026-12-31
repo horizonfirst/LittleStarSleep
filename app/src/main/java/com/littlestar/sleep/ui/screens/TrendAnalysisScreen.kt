@@ -15,7 +15,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Share
+import com.littlestar.sleep.R
+import com.littlestar.sleep.ui.components.Sticker
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -171,7 +172,7 @@ fun TrendAnalysisScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp)
             ) {
-                Icon(Icons.Default.Share, contentDescription = null)
+                Sticker(R.drawable.q_share, 23.dp)
                 Spacer(Modifier.width(6.dp))
                 Text("一键生成「睡眠周报长图」保存并分享", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }

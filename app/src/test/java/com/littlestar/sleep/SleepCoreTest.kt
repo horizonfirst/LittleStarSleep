@@ -36,6 +36,19 @@ import java.time.LocalTime
 class SleepCoreTest {
 
     @Test
+    fun avatarKeysAcceptOnlyLocalPhotoIdsAndKeepLegacyBadges() {
+        val photo = "photo_" + "a0".repeat(16)
+        assertTrue(com.littlestar.sleep.data.AvatarPhotos.isPhoto(photo))
+        for (invalid in listOf("", "../$photo", "photo_/data/private", photo + ".jpg", "file:///tmp/avatar")) {
+            assertFalse(com.littlestar.sleep.data.AvatarPhotos.isPhoto(invalid))
+        }
+        com.littlestar.sleep.data.BabyAvatar.entries.forEach { badge ->
+            assertFalse(com.littlestar.sleep.data.AvatarPhotos.isPhoto(badge.key))
+            assertEquals(badge, BabyProfile(name = "宝宝", avatarKey = badge.key).avatar)
+        }
+    }
+
+    @Test
     fun aiPresetsContainOnlyFourCleanTemplatesAndGracefullyMapLegacyIds() {
         assertEquals(4, AiProviderPreset.entries.size)
         assertEquals(

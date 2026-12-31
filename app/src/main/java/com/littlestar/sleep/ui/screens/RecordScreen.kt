@@ -26,9 +26,8 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Stop
+import com.littlestar.sleep.R
+import com.littlestar.sleep.ui.components.Sticker
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -497,6 +496,8 @@ fun RecordScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Sticker(R.drawable.q_moon, 25.dp)
+                Spacer(Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text("夜醒记录（${editorState.nightWakings.size} 次）", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
                     Text("可选展开，追踪夜间睡眠连续性", fontSize = 12.sp, color = glass.textSecondary)
@@ -549,6 +550,8 @@ fun RecordScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Sticker(R.drawable.q_book, 25.dp)
+                Spacer(Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     val doneCount = editorState.completedRituals.count { it in ritualSteps }
                     Text(
@@ -629,11 +632,7 @@ fun RecordScreen(
                     modifier = Modifier.fillMaxWidth().height(44.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Icon(
-                        imageVector = if (whiteNoiseState.isPlaying) Icons.Default.Stop else Icons.Default.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Sticker(if (whiteNoiseState.isPlaying) R.drawable.q_stop else R.drawable.q_headphones, 23.dp)
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = if (whiteNoiseState.isPlaying) "停止播放白噪音" else "锁屏后台播放白噪音",
@@ -987,7 +986,7 @@ private fun RecommendationHeroBanner(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = Color(0xFFFFE082), modifier = Modifier.size(16.dp))
+                        Sticker(R.drawable.q_bell, 19.dp)
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = if (nextReminderLabel != null) "睡前提醒已开启 · 下次 $nextReminderLabel"

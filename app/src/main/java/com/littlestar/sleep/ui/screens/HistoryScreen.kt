@@ -25,10 +25,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.FileDownload
-import androidx.compose.material.icons.filled.FileUpload
+import com.littlestar.sleep.R
+import com.littlestar.sleep.ui.components.Sticker
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -124,7 +122,7 @@ fun HistoryScreen(
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp)
                     ) {
-                        Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Sticker(R.drawable.q_download, 20.dp)
                         Spacer(Modifier.width(4.dp))
                         Text("导出 CSV", fontSize = 12.sp, maxLines = 1)
                     }
@@ -134,7 +132,7 @@ fun HistoryScreen(
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp)
                     ) {
-                        Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Sticker(R.drawable.q_upload, 20.dp)
                         Spacer(Modifier.width(4.dp))
                         Text("导入 CSV", fontSize = 12.sp, maxLines = 1)
                     }
@@ -428,10 +426,10 @@ private fun HistoryRecordCard(
             }
             Row {
                 IconButton(onClick = onEdit) {
-                    Icon(Icons.Default.Edit, contentDescription = "编辑", tint = glass.textSecondary)
+                    Sticker(R.drawable.q_edit, 24.dp, "编辑")
                 }
                 IconButton(onClick = onDelete) {
-                    Icon(Icons.Default.Delete, contentDescription = "删除", tint = glass.textSecondary)
+                    Sticker(R.drawable.q_remove, 24.dp, "删除")
                 }
             }
         }

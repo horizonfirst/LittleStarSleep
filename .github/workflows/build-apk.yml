@@ -24,7 +24,6 @@ jobs:
           $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
       - name: Restore Fixed Keystore From GitHub Secrets
-        id: keystore
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
@@ -35,11 +34,10 @@ jobs:
             printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$ANDROID_USER_HOME/debug.keystore"
             chmod 600 "$ANDROID_USER_HOME/debug.keystore"
             keytool -list -keystore "$ANDROID_USER_HOME/debug.keystore" -storepass android >/dev/null
-            echo "has_secret=true" >> "$GITHUB_OUTPUT"
             echo "已从 GitHub Secrets 还原固定签名密钥，本次 APK 支持直接覆盖安装"
           else
-            echo "has_secret=false" >> "$GITHUB_OUTPUT"
-            echo "尚未配置 DEBUG_KEYSTORE_BASE64，本次编译将生成新密钥并导出临时压缩包"
+            echo "::error::缺少固定签名密钥，已停止构建以避免生成无法覆盖旧版的 APK。"
+            exit 1
           fi
 
       - name: Setup Gradle 8.9
@@ -57,22 +55,8 @@ jobs:
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
 
-      - name: Export Keystore Once If Secret Missing
-        if: steps.keystore.outputs.has_secret != 'true'
-        run: |
-          test -s "$ANDROID_USER_HOME/debug.keystore"
-          cp "$ANDROID_USER_HOME/debug.keystore" ./debug.keystore
-
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: LittleStarSleep-v2.3-debug-apk
+          name: LittleStarSleep-v2.4.0-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
-
-      - name: Upload Temp Keystore (配置完 Secrets 后请手动删除)
-        if: steps.keystore.outputs.has_secret != 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: temp-debug-keystore
-          path: debug.keystore
-          retention-days: 1

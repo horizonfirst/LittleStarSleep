@@ -31,20 +31,20 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Backup
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.filled.Widgets
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
+import androidx.compose.runtime.rememberCoroutineScope
+import android.graphics.Bitmap
+import com.littlestar.sleep.BuildConfig
+import com.littlestar.sleep.data.AvatarPhotos
+import com.littlestar.sleep.ui.components.ModelBadge
+import com.littlestar.sleep.R
+import com.littlestar.sleep.ui.components.Sticker
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -70,7 +70,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -149,7 +148,7 @@ fun ProfileScreen(
     nextMorningLabel: String?,
     ritualSteps: List<String>,
     onSwitchBaby: (Long) -> Unit,
-    onAddBaby: (String, String, String, BabyAvatar) -> Unit,
+    onAddBaby: (String, String, String, String) -> Unit,
     onUpdateBaby: (BabyProfile) -> Unit,
     onDeleteBaby: (BabyProfile) -> Unit,
     onChangeThemeMode: (ThemeMode) -> Unit,
@@ -240,7 +239,6 @@ fun ProfileScreen(
                 batchTesting = aiBatchTesting,
                 onSwitchProfile = onSwitchAiProfile,
                 onEditProfile = { openExistingAiEditor(it) },
-                onCreateNewCustom = { openCreateAiEditor(AiProviderPreset.CUSTOM) },
                 onCreateFromPreset = { openCreateAiEditor(it) },
                 onTestSingleProfile = onTestSingleAiProfile,
                 onTestAllProfiles = onTestAllAiProfiles
@@ -335,7 +333,7 @@ fun ProfileScreen(
             onConfirm = { name, gender, birthDate, avatar ->
                 val target = editingBaby
                 if (target != null) {
-                    onUpdateBaby(target.copy(name = name, gender = gender, birthDate = birthDate, avatarKey = avatar.key))
+                    onUpdateBaby(target.copy(name = name, gender = gender, birthDate = birthDate, avatarKey = avatar))
                 } else {
                     onAddBaby(name, gender, birthDate, avatar)
                 }
@@ -443,7 +441,7 @@ private fun ProfileMainContent(
                 shape = RoundedCornerShape(14.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
             ) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Sticker(R.drawable.q_new_baby, 22.dp)
                 Spacer(Modifier.width(4.dp))
                 Text("添加宝宝", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
@@ -473,7 +471,7 @@ private fun ProfileMainContent(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            BabyAvatarBadge(avatar = baby.avatar, size = 46.dp, selected = isSelected)
+                            BabyAvatarBadge(avatarKey = baby.avatarKey, size = 46.dp, selected = isSelected)
                             Spacer(Modifier.width(12.dp))
                             Column {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -510,11 +508,11 @@ private fun ProfileMainContent(
                         }
                         Row {
                             IconButton(onClick = { onEditBaby(baby) }, modifier = Modifier.size(36.dp)) {
-                                Icon(Icons.Default.Edit, contentDescription = "编辑", tint = glass.textSecondary, modifier = Modifier.size(18.dp))
+                                Sticker(R.drawable.q_edit, 22.dp, "编辑")
                             }
                             if (babies.size > 1) {
                                 IconButton(onClick = { onDeleteBabyRequest(baby) }, modifier = Modifier.size(36.dp)) {
-                                    Icon(Icons.Default.Delete, contentDescription = "删除", tint = glass.textSecondary, modifier = Modifier.size(18.dp))
+                                    Sticker(R.drawable.q_remove, 22.dp, "删除")
                                 }
                             }
                         }
@@ -569,7 +567,7 @@ private fun ProfileMainContent(
         }
 
         ProfileMenuRow(
-            icon = Icons.Default.AutoAwesome,
+            icon = R.drawable.q_robot,
             title = "AI 模型配置",
             subtitle = "多模型卡片管理 · 一键切换主力/备用 · 批量测速",
             statusText = aiBadge,
@@ -578,7 +576,7 @@ private fun ProfileMainContent(
         )
         HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = glass.glassBorder)
         ProfileMenuRow(
-            icon = Icons.Default.NotificationsActive,
+            icon = R.drawable.q_bell,
             title = "系统级定时提醒",
             subtitle = "晚间睡前闹钟 · 早晨通知栏三键打卡",
             statusText = remBadge,
@@ -587,7 +585,7 @@ private fun ProfileMainContent(
         )
         HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = glass.glassBorder)
         ProfileMenuRow(
-            icon = Icons.Default.Widgets,
+            icon = R.drawable.q_widgets,
             title = "桌面快捷小组件",
             subtitle = "4×2 看板 / 2×2 迷你卡 · 已适配华为鸿蒙",
             statusText = "查看引导",
@@ -595,7 +593,7 @@ private fun ProfileMainContent(
         )
         HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = glass.glassBorder)
         ProfileMenuRow(
-            icon = Icons.Default.Backup,
+            icon = R.drawable.q_database,
             title = "数据备份与恢复",
             subtitle = "JSON 全量无损换机迁移 · Excel CSV 表格",
             statusText = "JSON / CSV",
@@ -603,7 +601,7 @@ private fun ProfileMainContent(
         )
         HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = glass.glassBorder)
         ProfileMenuRow(
-            icon = Icons.Default.Checklist,
+            icon = R.drawable.q_book,
             title = "睡前仪式清单",
             subtitle = "自定义每晚睡前流程步骤",
             statusText = "${ritualStepsCount} 步",
@@ -611,10 +609,10 @@ private fun ProfileMainContent(
         )
         HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = glass.glassBorder)
         ProfileMenuRow(
-            icon = Icons.Default.Info,
+            icon = R.drawable.q_info,
             title = "关于小星眠与法律声明",
             subtitle = "版本介绍 · 本地隐私承诺 · 健康免责声明",
-            statusText = "v2.3.0",
+            statusText = "v${BuildConfig.VERSION_NAME}",
             onClick = { onNavigateSubPage(ProfileSubPage.ABOUT) }
         )
     }
@@ -622,7 +620,7 @@ private fun ProfileMainContent(
 
 @Composable
 private fun ProfileMenuRow(
-    icon: ImageVector,
+    icon: Int,
     title: String,
     subtitle: String,
     statusText: String,
@@ -647,7 +645,7 @@ private fun ProfileMenuRow(
                     .background(glass.chipSurface),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                Sticker(icon, 26.dp)
             }
             Spacer(Modifier.width(12.dp))
             Column {
@@ -688,12 +686,12 @@ private fun AiConfigHubSubPage(
     batchTesting: Boolean,
     onSwitchProfile: (String) -> Unit,
     onEditProfile: (AiModelProfile) -> Unit,
-    onCreateNewCustom: () -> Unit,
     onCreateFromPreset: (AiProviderPreset) -> Unit,
     onTestSingleProfile: (String) -> Unit,
     onTestAllProfiles: () -> Unit
 ) {
     val glass = LocalGlassColors.current
+    var choosingModel by remember { mutableStateOf(false) }
 
     // 1. 当前使用模型卡片（主力展示）
     Text(
@@ -745,15 +743,7 @@ private fun AiConfigHubSubPage(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CartoonIcon(CartoonIconKind.AI_SPARKLE, size = 26.dp)
-                    }
+                    ModelBadge(activeProfile.presetId)
                     Spacer(Modifier.width(10.dp))
                     Text(
                         text = "主力模型：${activeProfile.name}",
@@ -830,7 +820,7 @@ private fun AiConfigHubSubPage(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("尚未添加任何 AI 模型", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = glass.textPrimary)
                     Spacer(Modifier.height(2.dp))
-                    Text("点击下方「+ 新增 AI 模型配置」或任一快捷模板即可开始配置。", fontSize = 12.sp, color = glass.textSecondary)
+                    Text("点击下方「添加模型」，选择服务商即可开始配置。", fontSize = 12.sp, color = glass.textSecondary)
                 }
             }
         }
@@ -869,12 +859,7 @@ private fun AiConfigHubSubPage(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    Icon(
-                        imageVector = if (isActive) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                        contentDescription = null,
-                        tint = if (isActive) MaterialTheme.colorScheme.primary else glass.textSecondary,
-                        modifier = Modifier.size(22.dp)
-                    )
+                    ModelBadge(profile.presetId)
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -955,106 +940,67 @@ private fun AiConfigHubSubPage(
                         onClick = { onEditProfile(profile) },
                         modifier = Modifier.size(32.dp)
                     ) {
-                        Icon(
-                            Icons.Default.Edit,
-                            contentDescription = "编辑模型",
-                            tint = glass.textSecondary,
-                            modifier = Modifier.size(17.dp)
-                        )
+                    Sticker(R.drawable.q_edit, 22.dp, "编辑模型")
                     }
                 }
             }
         }
 
-        // + 新增 AI 模型配置卡片
         Surface(
-            onClick = onCreateNewCustom,
-            shape = RoundedCornerShape(18.dp),
-            color = glass.glassFillBottom,
-            border = BorderStroke(1.dp, glass.glassBorder),
+            onClick = { choosingModel = true },
+            shape = RoundedCornerShape(20.dp),
+            color = glass.glassFillTop,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(glass.chipSurface),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                }
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Sticker(R.drawable.q_robot, 40.dp)
                 Spacer(Modifier.width(12.dp))
-                Column {
-                    Text("新增 AI 模型配置", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = glass.textPrimary)
-                    Text("支持添加独立密钥、自定义端点与模型", fontSize = 11.sp, color = glass.textSecondary)
+                Column(Modifier.weight(1f)) {
+                    Text("添加模型", fontWeight = FontWeight.Bold, color = glass.textPrimary)
+                    Text("选择服务商或配置自定义接口", fontSize = 12.sp, color = glass.textSecondary)
                 }
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = glass.textSecondary)
             }
         }
     }
 
-    // 3. 快捷新建模板（2×2 精简 4 套模板，绝不覆盖已有配置）
-    Text(
-        text = "快捷新建模板",
-        fontSize = 13.sp,
-        fontWeight = FontWeight.Bold,
-        color = glass.textSecondary,
-        modifier = Modifier.padding(start = 4.dp)
-    )
-
-    val presetRows = remember { AiProviderPreset.entries.chunked(2) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        presetRows.forEach { rowItems ->
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                rowItems.forEach { preset ->
-                    Surface(
-                        onClick = { onCreateFromPreset(preset) },
-                        shape = RoundedCornerShape(16.dp),
-                        color = glass.glassFillTop,
-                        border = BorderStroke(1.dp, glass.glassBorder),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(glass.chipSurface),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                val icon = when (preset) {
-                                    AiProviderPreset.CUSTOM -> Icons.Default.SwapHoriz
-                                    else -> Icons.Default.AutoAwesome
+    if (choosingModel) {
+        Dialog(onDismissRequest = { choosingModel = false }) {
+            Surface(shape = RoundedCornerShape(24.dp), color = glass.dialogFillTop) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("添加模型", Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = glass.textPrimary)
+                        IconButton(onClick = { choosingModel = false }) {
+                            Icon(Icons.Default.Close, "关闭", tint = glass.textSecondary)
+                        }
+                    }
+                    AiProviderPreset.entries.chunked(2).forEach { pair ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            pair.forEach { preset ->
+                                Surface(
+                                    onClick = {
+                                        choosingModel = false
+                                        onCreateFromPreset(preset)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = glass.glassFillTop,
+                                    border = BorderStroke(1.dp, glass.glassBorder)
+                                ) {
+                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        ModelBadge(preset.id)
+                                        Text(preset.label, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = glass.textPrimary)
+                                        Text(preset.protocol.label, fontSize = 11.sp, color = glass.textSecondary)
+                                    }
                                 }
-                                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(17.dp))
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = preset.label,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = glass.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = preset.shortBadge,
-                                    fontSize = 10.sp,
-                                    color = glass.textSecondary,
-                                    maxLines = 1
-                                )
                             }
                         }
                     }
                 }
-                if (rowItems.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }
@@ -1166,23 +1112,21 @@ private fun AiEditorSubPage(
                     shape = RoundedCornerShape(10.dp),
                     color = glass.heavyBg
                 ) {
-                    Icon(
-                        Icons.Default.Delete,
-                        contentDescription = "删除此模型",
-                        tint = StatusHeavy,
-                        modifier = Modifier.padding(6.dp).size(18.dp)
-                    )
+                    Sticker(R.drawable.q_remove, 28.dp, "删除此模型")
                 }
             }
         } else null
     )
 
     GlassCard {
-        Text(
-            text = if (isExisting) "编辑 AI 模型配置" else "新增 AI 模型配置",
-            style = MaterialTheme.typography.titleMedium,
-            color = glass.textPrimary
-        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ModelBadge(initialProfile.presetId)
+            Text(
+                text = if (isExisting) "编辑 AI 模型配置" else "新增 AI 模型配置",
+                style = MaterialTheme.typography.titleMedium,
+                color = glass.textPrimary
+            )
+        }
         Spacer(Modifier.height(2.dp))
         Text("配置独立参数与密钥，切换协议或保存均互不覆盖", fontSize = 11.sp, color = glass.textSecondary)
 
@@ -1277,7 +1221,7 @@ private fun AiEditorSubPage(
                     CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(6.dp))
                 } else {
-                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Sticker(R.drawable.q_history, 20.dp)
                     Spacer(Modifier.width(4.dp))
                 }
                 Text("拉取可用模型", fontSize = 12.sp, maxLines = 1)
@@ -1763,7 +1707,7 @@ private fun BackupSubPage(
         Text("完整备份与换机迁移（JSON 格式）", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "打包全部宝宝档案、所有睡眠记录、AI 历史报告、睡前仪式与提醒设置；重装新版 APK 或换新手机一键无损恢复。\n安全保护：导出的 JSON 文件默认不包含您的 AI API Key。",
+            text = "打包全部宝宝档案、所有睡眠记录、AI 历史报告、睡前仪式与提醒设置；重装新版 APK 或换新手机一键无损恢复。\n安全保护：导出的 JSON 文件不包含头像照片和 AI API Key。",
             fontSize = 12.sp,
             color = glass.textSecondary,
             lineHeight = 18.sp
@@ -1849,7 +1793,7 @@ private fun RitualsSubPage(
 private fun AboutLegalSubPage() {
     val glass = LocalGlassColors.current
     GlassCard {
-        Text("小星眠 · LittleStarSleep v2.3.0", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
+        Text("小星眠 · LittleStarSleep v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
         Spacer(Modifier.height(4.dp))
         Text("版本代号：Build 8 · 多宝宝家庭离线睡眠追踪与多模型 AI 作息助手", fontSize = 12.sp, color = glass.textSecondary)
         HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = glass.glassBorder)
@@ -1896,13 +1840,35 @@ private fun AboutLegalSubPage() {
 private fun BabyEditorDialog(
     initial: BabyProfile?,
     onDismiss: () -> Unit,
-    onConfirm: (String, String, String, BabyAvatar) -> Unit
+    onConfirm: (String, String, String, String) -> Unit
 ) {
     val glass = LocalGlassColors.current
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var gender by remember { mutableStateOf(initial?.gender ?: "男宝") }
     var birthDigits by remember { mutableStateOf(BirthDateHelper.extractDigits(initial?.birthDate ?: "")) }
-    var avatar by remember { mutableStateOf(initial?.avatar ?: BabyAvatar.BEAR) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var avatarKey by remember { mutableStateOf(initial?.avatarKey ?: BabyAvatar.BEAR.key) }
+    var preview by remember { mutableStateOf<Bitmap?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var photoError by remember { mutableStateOf<String?>(null) }
+    val pickPhoto = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
+        if (uri != null) {
+            busy = true
+            photoError = null
+            scope.launch {
+                try {
+                    preview = withContext(Dispatchers.IO) { AvatarPhotos.thumbnail(context, uri) }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    photoError = "无法读取这张照片，请换一张重试"
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
 
     val dateValidation = remember(birthDigits) { BirthDateHelper.validate(birthDigits) }
     val canSave = name.isNotBlank() &&
@@ -1962,7 +1928,7 @@ private fun BabyEditorDialog(
                             modifier = Modifier.size(64.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.35f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            BabyAvatarBadge(avatar = avatar, size = 58.dp, selected = true)
+                            BabyAvatarBadge(avatarKey = avatarKey, preview = preview, size = 58.dp, selected = true)
                         }
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
@@ -1983,6 +1949,18 @@ private fun BabyEditorDialog(
                         }
                     }
                 }
+
+                OutlinedButton(
+                    onClick = { pickPhoto.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Sticker(R.drawable.q_camera, 24.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (busy) "处理中…" else if (preview != null || AvatarPhotos.isPhoto(avatarKey)) "更换本地照片" else "从本地选择照片")
+                }
+                Text(photoError ?: "头像仅保存在本机，不随备份导出。选择下方卡通头像可替换照片。",
+                    fontSize = 12.sp, color = if (photoError == null) glass.textSecondary else StatusHeavy)
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("宝宝昵称", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = glass.textPrimary)
@@ -2051,9 +2029,9 @@ private fun BabyEditorDialog(
                         avatarRows.forEach { rowAvatars ->
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 rowAvatars.forEach { av ->
-                                    val isSel = avatar == av
+                                    val isSel = preview == null && avatarKey == av.key
                                     Surface(
-                                        onClick = { avatar = av },
+                                        onClick = { if (!busy) { preview = null; avatarKey = av.key; photoError = null } },
                                         shape = RoundedCornerShape(16.dp),
                                         color = if (isSel) MaterialTheme.colorScheme.primary.copy(alpha = if (glass.isDark) 0.28f else 0.14f) else glass.chipSurface.copy(alpha = 0.45f),
                                         border = BorderStroke(if (isSel) 1.5.dp else 1.dp, if (isSel) MaterialTheme.colorScheme.primary else glass.glassBorder),
@@ -2089,9 +2067,26 @@ private fun BabyEditorDialog(
                     Button(
                         onClick = {
                             val isoDate = if (dateValidation is BirthDateValidation.Valid) dateValidation.formattedDate else ""
-                            onConfirm(name.trim(), gender, isoDate, avatar)
+                            val photo = preview
+                            if (photo == null) {
+                                onConfirm(name.trim(), gender, isoDate, avatarKey)
+                            } else {
+                                busy = true
+                                scope.launch {
+                                    val key = try {
+                                        withContext(Dispatchers.IO) { AvatarPhotos.save(context, photo) }
+                                    } catch (e: kotlinx.coroutines.CancellationException) {
+                                        throw e
+                                    } catch (_: Exception) {
+                                        busy = false
+                                        photoError = "头像保存失败，请检查手机剩余空间"
+                                        return@launch
+                                    }
+                                    onConfirm(name.trim(), gender, isoDate, key)
+                                }
+                            }
                         },
-                        enabled = canSave,
+                        enabled = canSave && !busy,
                         modifier = Modifier.weight(1f).height(46.dp),
                         shape = RoundedCornerShape(14.dp)
                     ) { Text("保存档案", fontSize = 14.sp, fontWeight = FontWeight.Bold) }

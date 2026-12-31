@@ -1,6 +1,13 @@
-# 小星眠 (LittleStarSleep v2.3.0) — 宝宝睡眠追踪与多模型 AI 育儿顾问
+# 小星眠 (LittleStarSleep v2.4.0) — 宝宝睡眠追踪与多模型 AI 育儿顾问
 
 专为多宝宝家庭打造的本地离线安卓应用，采用**卡通奶油渐变 + 毛玻璃**设计，全页面零左右滑动，支持日夜、跟随系统与卧室极暗护眼模式。
+
+## v2.4.0 更新（versionCode 9）
+
+- 首页、趋势、睡眠顾问、日历和设置使用统一的彩色卡通图标，保留原版三种渐变背景。
+- 在「我的 → AI 模型配置 → 添加模型」选择 DeepSeek、OpenAI、Google Gemini 或自定义中转卡片。已保存的模型保留原有参数和密钥。
+- 在「我的 → 添加宝宝 / 编辑宝宝」中选择照片，预览后保存。仅在应用私有目录保存居中裁剪的头像，不上传原图。可随时换回内置的六款头像。
+- 头像照片不包含在备份中，换机或卸载重装后需要重新选择。版本号随安装包自动显示。
 
 ## v2.3.0 重点升级内容
 
@@ -18,4 +25,4 @@
 
 ## 云端编译 APK（GitHub Actions）
 
-将解压后 `LittleStarSleep` 文件夹内的 `app` 文件夹和 `.github/workflows/build-apk.yml` 上传至你的 GitHub 私有仓库，在 **Actions → Build Android APK** 等待完成，从页面底部 **Artifacts** 下载 **`LittleStarSleep-v2.3-debug-apk`** 解压覆盖安装即可。
+在 **Actions → Build Android APK** 选择对应的提交，下载该次构建的 APK 压缩包。安装前请核对应用包名和签名，并备份重要记录。

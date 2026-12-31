@@ -10,209 +10,80 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import com.littlestar.sleep.R
+import com.littlestar.sleep.data.AiProviderPreset
+import com.littlestar.sleep.data.AvatarPhotos
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.littlestar.sleep.data.BabyAvatar
 
-enum class CartoonIconKind {
-    BEDTIME,
-    SLEEP_MOON,
-    WAKE_SUN,
-    NAP_CLOUD,
-    AI_SPARKLE,
-    NAV_RECORD,
-    NAV_CHART,
-    NAV_AI,
-    NAV_HISTORY,
-    NAV_PROFILE
+enum class CartoonIconKind(val drawable: Int) {
+    BEDTIME(R.drawable.q_bed),
+    SLEEP_MOON(R.drawable.q_moon),
+    WAKE_SUN(R.drawable.q_sun),
+    NAP_CLOUD(R.drawable.q_nap),
+    AI_SPARKLE(R.drawable.q_star),
+    NAV_RECORD(R.drawable.q_home),
+    NAV_CHART(R.drawable.q_chart),
+    NAV_AI(R.drawable.q_star),
+    NAV_HISTORY(R.drawable.q_calendar),
+    NAV_PROFILE(R.drawable.q_bear)
 }
 
-/**
- * 统一重绘的圆润卡通双色图标集（替代系统默认冰冷线条图标）
- */
 @Composable
-fun CartoonIcon(
-    kind: CartoonIconKind,
-    size: Dp = 26.dp,
-    selected: Boolean = true,
-    modifier: Modifier = Modifier
-) {
-    val alpha = if (selected) 1f else 0.55f
-    Canvas(modifier = modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        when (kind) {
-            CartoonIconKind.BEDTIME -> {
-                // 小床架 + 软枕头
-                drawRoundRect(
-                    color = Color(0xFF6366F1).copy(alpha = alpha),
-                    topLeft = Offset(w * 0.10f, h * 0.45f),
-                    size = Size(w * 0.80f, h * 0.35f),
-                    cornerRadius = CornerRadius(w * 0.14f)
-                )
-                drawRoundRect(
-                    color = Color(0xFFFFD166).copy(alpha = alpha),
-                    topLeft = Offset(w * 0.16f, h * 0.28f),
-                    size = Size(w * 0.30f, h * 0.20f),
-                    cornerRadius = CornerRadius(w * 0.10f)
-                )
-                drawRoundRect(
-                    color = Color(0xFFFF8FA3).copy(alpha = alpha),
-                    topLeft = Offset(w * 0.42f, h * 0.34f),
-                    size = Size(w * 0.46f, h * 0.28f),
-                    cornerRadius = CornerRadius(w * 0.12f)
-                )
+fun CartoonIcon(kind: CartoonIconKind, size: Dp = 26.dp, selected: Boolean = true, modifier: Modifier = Modifier) {
+    Image(painterResource(kind.drawable), null, modifier.size(size), alpha = if (selected) 1f else 0.76f)
+}
+
+@Composable
+fun Sticker(drawable: Int, size: Dp = 24.dp, description: String? = null) {
+    Image(painterResource(drawable), description, Modifier.size(size))
+}
+
+@Composable
+fun ModelBadge(presetId: String) {
+    val (image, background) = when (AiProviderPreset.fromId(presetId)) {
+        AiProviderPreset.DEEPSEEK -> R.drawable.q_deepseek to Color(0xFFE5EDFF)
+        AiProviderPreset.OPENAI -> R.drawable.q_openai to Color(0xFFDEF4ED)
+        AiProviderPreset.GEMINI -> R.drawable.q_gemini to Color(0xFFF1EBFF)
+        AiProviderPreset.CUSTOM -> R.drawable.q_robot to Color(0xFFFFEADA)
+    }
+    Box(Modifier.size(40.dp).background(background, androidx.compose.foundation.shape.RoundedCornerShape(14.dp)),
+        contentAlignment = Alignment.Center) {
+        Sticker(image, 27.dp)
+    }
+}
+
+@Composable
+fun BabyAvatarBadge(avatarKey: String, size: Dp, selected: Boolean = false, preview: Bitmap? = null) {
+    val context = LocalContext.current
+    key(avatarKey) {
+        val saved by produceState<Bitmap?>(null) {
+            if (AvatarPhotos.isPhoto(avatarKey)) {
+                value = withContext(Dispatchers.IO) { AvatarPhotos.load(context, avatarKey) }
             }
-            CartoonIconKind.SLEEP_MOON -> {
-                // 弯月 + 闪光星星
-                drawCircle(
-                    color = Color(0xFFFFD166).copy(alpha = alpha),
-                    radius = w * 0.36f,
-                    center = Offset(w * 0.46f, h * 0.52f)
-                )
-                drawCircle(
-                    color = Color(0xFF5B5FC7).copy(alpha = alpha * 0.85f),
-                    radius = w * 0.27f,
-                    center = Offset(w * 0.62f, h * 0.40f)
-                )
-                drawStar(Offset(w * 0.76f, h * 0.25f), w * 0.15f, Color(0xFFFF9EBB).copy(alpha = alpha))
-            }
-            CartoonIconKind.WAKE_SUN -> {
-                drawCircle(
-                    color = Color(0xFFFFB703).copy(alpha = alpha),
-                    radius = w * 0.26f,
-                    center = Offset(w * 0.5f, h * 0.5f)
-                )
-                drawCircle(
-                    color = Color(0x55FFD166).copy(alpha = alpha),
-                    radius = w * 0.42f,
-                    center = Offset(w * 0.5f, h * 0.5f)
-                )
-            }
-            CartoonIconKind.NAP_CLOUD -> {
-                // 天蓝色软云 + 小太阳角
-                drawCircle(
-                    color = Color(0xFFFFD166).copy(alpha = alpha),
-                    radius = w * 0.18f,
-                    center = Offset(w * 0.72f, h * 0.30f)
-                )
-                drawRoundRect(
-                    color = Color(0xFF38BDF8).copy(alpha = alpha),
-                    topLeft = Offset(w * 0.14f, h * 0.46f),
-                    size = Size(w * 0.72f, h * 0.34f),
-                    cornerRadius = CornerRadius(w * 0.17f)
-                )
-                drawCircle(
-                    color = Color(0xFF7DD3FC).copy(alpha = alpha),
-                    radius = w * 0.22f,
-                    center = Offset(w * 0.40f, h * 0.46f)
-                )
-                drawCircle(
-                    color = Color(0xFF38BDF8).copy(alpha = alpha),
-                    radius = w * 0.18f,
-                    center = Offset(w * 0.62f, h * 0.48f)
-                )
-            }
-            CartoonIconKind.AI_SPARKLE, CartoonIconKind.NAV_AI -> {
-                // AI 梦幻双星
-                drawStar(Offset(w * 0.44f, h * 0.52f), w * 0.38f, Color(0xFF8B5CF6).copy(alpha = alpha))
-                drawStar(Offset(w * 0.78f, h * 0.26f), w * 0.18f, Color(0xFFFF7AA2).copy(alpha = alpha))
-                drawCircle(
-                    color = Color(0xFFFFD166).copy(alpha = alpha),
-                    radius = w * 0.08f,
-                    center = Offset(w * 0.22f, h * 0.25f)
-                )
-            }
-            CartoonIconKind.NAV_RECORD -> {
-                drawRoundRect(
-                    color = Color(0xFF6366F1).copy(alpha = alpha),
-                    topLeft = Offset(w * 0.14f, h * 0.16f),
-                    size = Size(w * 0.72f, h * 0.72f),
-                    cornerRadius = CornerRadius(w * 0.22f)
-                )
-                drawLine(
-                    color = Color.White.copy(alpha = alpha),
-                    start = Offset(w * 0.32f, h * 0.42f),
-                    end = Offset(w * 0.68f, h * 0.42f),
-                    strokeWidth = w * 0.09f,
-                    cap = StrokeCap.Round
-                )
-                drawLine(
-                    color = Color(0xFFFFD166).copy(alpha = alpha),
-                    start = Offset(w * 0.32f, h * 0.62f),
-                    end = Offset(w * 0.58f, h * 0.62f),
-                    strokeWidth = w * 0.09f,
-                    cap = StrokeCap.Round
-                )
-            }
-            CartoonIconKind.NAV_CHART -> {
-                drawRoundRect(
-                    color = Color(0xFF2EC4B6).copy(alpha = alpha * 0.22f),
-                    topLeft = Offset(w * 0.10f, h * 0.14f),
-                    size = Size(w * 0.80f, h * 0.72f),
-                    cornerRadius = CornerRadius(w * 0.20f)
-                )
-                val path = Path().apply {
-                    moveTo(w * 0.20f, h * 0.68f)
-                    lineTo(w * 0.42f, h * 0.42f)
-                    lineTo(w * 0.60f, h * 0.56f)
-                    lineTo(w * 0.80f, h * 0.28f)
-                }
-                drawPath(
-                    path = path,
-                    color = Color(0xFF0EA5E9).copy(alpha = alpha),
-                    style = Stroke(width = w * 0.10f, cap = StrokeCap.Round)
-                )
-                drawCircle(Color(0xFFFF7AA2).copy(alpha = alpha), radius = w * 0.09f, center = Offset(w * 0.80f, h * 0.28f))
-            }
-            CartoonIconKind.NAV_HISTORY -> {
-                drawRoundRect(
-                    color = Color(0xFFFF9F1C).copy(alpha = alpha),
-                    topLeft = Offset(w * 0.14f, h * 0.20f),
-                    size = Size(w * 0.72f, h * 0.66f),
-                    cornerRadius = CornerRadius(w * 0.20f)
-                )
-                drawRoundRect(
-                    color = Color(0xFFFFE082).copy(alpha = alpha),
-                    topLeft = Offset(w * 0.26f, h * 0.12f),
-                    size = Size(w * 0.48f, h * 0.18f),
-                    cornerRadius = CornerRadius(w * 0.09f)
-                )
-                drawLine(
-                    color = Color.White.copy(alpha = alpha),
-                    start = Offset(w * 0.30f, h * 0.50f),
-                    end = Offset(w * 0.70f, h * 0.50f),
-                    strokeWidth = w * 0.08f,
-                    cap = StrokeCap.Round
-                )
-                drawLine(
-                    color = Color.White.copy(alpha = alpha),
-                    start = Offset(w * 0.30f, h * 0.68f),
-                    end = Offset(w * 0.58f, h * 0.68f),
-                    strokeWidth = w * 0.08f,
-                    cap = StrokeCap.Round
-                )
-            }
-            CartoonIconKind.NAV_PROFILE -> {
-                drawCircle(
-                    color = Color(0xFFFF7AA2).copy(alpha = alpha),
-                    radius = w * 0.22f,
-                    center = Offset(w * 0.50f, h * 0.34f)
-                )
-                drawRoundRect(
-                    color = Color(0xFF818CF8).copy(alpha = alpha),
-                    topLeft = Offset(w * 0.20f, h * 0.58f),
-                    size = Size(w * 0.60f, h * 0.30f),
-                    cornerRadius = CornerRadius(w * 0.22f)
-                )
-            }
+        }
+        val photo = preview ?: saved
+        if (photo == null) {
+            BabyAvatarBadge(BabyAvatar.fromKey(avatarKey), size, selected)
+        } else {
+            Image(photo.asImageBitmap(), null, Modifier.size(size).clip(CircleShape)
+                .border(if (selected) 2.5.dp else 1.dp,
+                    if (selected) Color(0xFF6366F1) else Color(0xAAFFFFFF), CircleShape))
         }
     }
 }

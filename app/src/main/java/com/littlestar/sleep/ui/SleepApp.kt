@@ -194,10 +194,10 @@ fun SleepApp(viewModel: SleepViewModel) {
 
     val tabs = remember {
         listOf(
-            NavTabSpec("每日记录", CartoonIconKind.NAV_RECORD),
-            NavTabSpec("曲线分析", CartoonIconKind.NAV_CHART),
-            NavTabSpec("AI分析", CartoonIconKind.NAV_AI),
-            NavTabSpec("历史档案", CartoonIconKind.NAV_HISTORY),
+            NavTabSpec("今日", CartoonIconKind.NAV_RECORD),
+            NavTabSpec("趋势", CartoonIconKind.NAV_CHART),
+            NavTabSpec("睡眠顾问", CartoonIconKind.NAV_AI),
+            NavTabSpec("日历", CartoonIconKind.NAV_HISTORY),
             NavTabSpec("我的", CartoonIconKind.NAV_PROFILE)
         )
     }
@@ -211,7 +211,7 @@ fun SleepApp(viewModel: SleepViewModel) {
                     title = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (activeBaby != null) {
-                                BabyAvatarBadge(avatar = activeBaby!!.avatar, size = 34.dp)
+                                BabyAvatarBadge(avatarKey = activeBaby!!.avatarKey, size = 34.dp)
                                 Spacer(Modifier.width(10.dp))
                             }
                             Column {

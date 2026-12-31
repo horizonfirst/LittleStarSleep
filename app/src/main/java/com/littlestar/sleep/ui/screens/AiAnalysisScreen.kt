@@ -24,9 +24,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Settings
+import com.littlestar.sleep.R
+import com.littlestar.sleep.ui.components.Sticker
+import com.littlestar.sleep.ui.components.ModelBadge
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -122,7 +122,7 @@ fun AiAnalysisScreen(
                     }
                 }
                 IconButton(onClick = onGoToAiConfig) {
-                    Icon(Icons.Default.Settings, contentDescription = "管理AI模型", tint = glass.textSecondary)
+                    Sticker(R.drawable.q_robot, 28.dp, "管理AI模型")
                 }
             }
 
@@ -146,6 +146,8 @@ fun AiAnalysisScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        ModelBadge(activeProfile.presetId)
+                        Spacer(Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 val dotColor = when (activeProfile.lastTestSuccess) {
@@ -305,10 +307,10 @@ fun AiAnalysisScreen(
                                 clipboard.setText(AnnotatedString(report.content))
                                 onMessage("已复制 AI 分析报告全文")
                             }) {
-                                Icon(Icons.Default.ContentCopy, contentDescription = "复制报告", tint = glass.textSecondary, modifier = Modifier.size(18.dp))
+                                Sticker(R.drawable.q_clipboard, 22.dp, "复制报告")
                             }
                             IconButton(onClick = { onDeleteReport(report) }) {
-                                Icon(Icons.Default.Delete, contentDescription = "删除报告", tint = glass.textSecondary, modifier = Modifier.size(18.dp))
+                                Sticker(R.drawable.q_remove, 22.dp, "删除报告")
                             }
                         }
                     }
@@ -393,6 +395,8 @@ fun AiAnalysisScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
+                                    ModelBadge(profile.presetId)
+                                    Spacer(Modifier.width(8.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Text(

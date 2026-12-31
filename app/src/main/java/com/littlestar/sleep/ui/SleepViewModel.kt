@@ -7,7 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.littlestar.sleep.data.AiModelProfile
 import com.littlestar.sleep.data.AiReportRecord
 import com.littlestar.sleep.data.AppPreferences
-import com.littlestar.sleep.data.BabyAvatar
+import com.littlestar.sleep.data.AvatarPhotos
 import com.littlestar.sleep.data.BabyProfile
 import com.littlestar.sleep.data.BedtimeReminderSettings
 import com.littlestar.sleep.data.MorningReminderSettings
@@ -253,7 +253,7 @@ class SleepViewModel(
         }
     }
 
-    fun addBaby(name: String, gender: String, birthDate: String, avatar: BabyAvatar) {
+    fun addBaby(name: String, gender: String, birthDate: String, avatarKey: String) {
         if (name.isBlank()) {
             _snackbarMessage.value = "请输入宝宝昵称"
             return
@@ -264,7 +264,7 @@ class SleepViewModel(
                     name = name.trim(),
                     gender = gender,
                     birthDate = birthDate.trim(),
-                    avatarKey = avatar.key
+                    avatarKey = avatarKey
                 )
             )
             _activeBabyId.value = newId
@@ -277,7 +277,11 @@ class SleepViewModel(
 
     fun updateBaby(baby: BabyProfile) {
         viewModelScope.launch {
+            val previous = repository.getBabyById(baby.id) ?: return@launch
             repository.updateBaby(baby)
+            if (previous.avatarKey != baby.avatarKey) {
+                withContext(Dispatchers.IO) { AvatarPhotos.remove(appContext, previous.avatarKey) }
+            }
             SleepWidgetProvider.updateAllWidgetsAsync(appContext)
             _snackbarMessage.value = "已更新「${baby.name}」的档案信息"
         }
@@ -291,6 +295,7 @@ class SleepViewModel(
                 return@launch
             }
             repository.deleteBabyAndData(baby)
+            withContext(Dispatchers.IO) { AvatarPhotos.remove(appContext, baby.avatarKey) }
             val remaining = repository.getAllBabiesOnce()
             val next = remaining.firstOrNull() ?: repository.ensureDefaultBaby()
             _activeBabyId.value = next.id

@@ -29,21 +29,22 @@ internal fun FamilyScreen(baby: BabyProfile, family: FamilySync, switchBaby: (Lo
     val status by family.status.collectAsState()
     val running by family.running.collectAsState()
     val busy by family.busy.collectAsState()
-    val invitation by family.invitation.collectAsState()
+    val pendingInvite by family.invitation.collectAsState()
+    val invitation = pendingInvite?.takeIf { it.first == baby.id }?.second.orEmpty()
     val addresses by family.addresses.collectAsState()
     val members = remember(revision, baby) { family.members(baby) }
     val peer = remember(revision, baby) { family.peer(baby) }
     val guest = peer.has("token")
     var host by remember(baby, addresses) { mutableStateOf(peer.optString("host", addresses.firstOrNull().orEmpty())) }
-    var name by remember { mutableStateOf("") }
-    var code by remember { mutableStateOf("") }
-    var writable by remember { mutableStateOf(false) }
-    var member by remember { mutableStateOf<String?>(null) }
+    var name by remember(baby.id) { mutableStateOf("") }
+    var code by remember(baby.id) { mutableStateOf("") }
+    var writable by remember(baby.id) { mutableStateOf(false) }
+    var member by remember(baby.id) { mutableStateOf<String?>(null) }
     var page by remember(baby.id) { mutableStateOf("") }
     androidx.activity.compose.BackHandler(page.isNotEmpty()) { page = "" }
     GlassCard {
         Heading("${baby.name} · " + if (guest) "家庭成员" else "家庭管理")
-        Hint("仅同步这个宝宝的睡眠记录，含备注和作息标签。头像、AI 密钥和报告不会共享。")
+        Hint("同步宝宝昵称、睡眠记录、备注和作息标签。头像、AI 密钥和报告不会共享。")
         if (status.isNotBlank()) Text(status, color = MaterialTheme.colorScheme.primary)
     }
     if (guest) {

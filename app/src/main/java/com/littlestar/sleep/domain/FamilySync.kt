@@ -18,14 +18,14 @@ class FamilySync(private val context: Context, private val scope: CoroutineScope
     private val prefs = context.getSharedPreferences("family_links", Context.MODE_PRIVATE)
     private val lock = Mutex()
     private val clientLock = Mutex()
-    private var listener: ServerSocket? = null
+    @Volatile private var listener: ServerSocket? = null
     private var serving: Job? = null
     private var cert = ""
     val status = MutableStateFlow("")
     val running = MutableStateFlow(false)
     val revision = MutableStateFlow(0)
     val busy = MutableStateFlow(false)
-    val invitation = MutableStateFlow("")
+    val invitation = MutableStateFlow<Pair<Long, String>?>(null)
     val addresses = MutableStateFlow(emptyList<String>())
     private var resumeHost = false
     @Volatile private var pendingKey = ""
@@ -66,11 +66,14 @@ class FamilySync(private val context: Context, private val scope: CoroutineScope
         resumeHost = running.value || serving?.isActive == true
         serving?.cancel()
         listener?.close()
+        running.value = false
     }
 
     fun start() {
         if (serving?.isActive == true) return
+        val previous = serving
         serving = scope.launch(Dispatchers.IO) {
+            previous?.join()
             try {
                 val (server, certificate) = FamilyTransport.listen()
                 server.use {
@@ -110,7 +113,7 @@ class FamilySync(private val context: Context, private val scope: CoroutineScope
         resumeHost = false
         serving?.cancel()
         listener?.close()
-        invitation.value = ""
+        invitation.value = null
         pendingKey = ""
         running.value = false
     }
@@ -122,7 +125,7 @@ class FamilySync(private val context: Context, private val scope: CoroutineScope
         val code = JSONObject().put("host", host.trim()).put("cert", cert).put("invite", token)
             .put("baby", baby.id).put("identity", id(baby)).put("name", name.trim().take(24)).put("write", writable)
         pendingKey = FamilyProtocol.digest(token + id(baby) + code.getString("name") + writable)
-        invitation.value = "LSS3." + FamilyProtocol.encode(code.toString().toByteArray())
+        invitation.value = baby.id to ("LSS3." + FamilyProtocol.encode(code.toString().toByteArray()))
     }
 
     private suspend fun respond(request: JSONObject): JSONObject {
@@ -136,7 +139,7 @@ class FamilySync(private val context: Context, private val scope: CoroutineScope
             require(System.currentTimeMillis() < pendingUntil &&
                 FamilyProtocol.digest(request.getString("invite") + id(baby) + name + writable) == pendingKey)
             pendingKey = ""
-            invitation.value = ""
+            invitation.value = null
             list.put(hash, JSONObject().put("name", name).put("write", writable))
             store("members_" + id(baby), list)
         }

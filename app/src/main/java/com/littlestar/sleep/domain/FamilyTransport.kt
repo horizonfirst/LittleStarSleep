@@ -45,6 +45,10 @@ internal object FamilyTransport {
             generator.generateKeyPair()
         }
         val entry = keys.getEntry(ALIAS, null) as KeyStore.PrivateKeyEntry
+        return listen(entry, InetSocketAddress(PORT))
+    }
+
+    internal fun listen(entry: KeyStore.PrivateKeyEntry, address: InetSocketAddress): Pair<SSLServerSocket, String> {
         val cert = entry.certificate as X509Certificate
         val manager = object : X509ExtendedKeyManager() {
             override fun getPrivateKey(alias: String?) = if (alias == ALIAS) entry.privateKey else null
@@ -62,11 +66,11 @@ internal object FamilyTransport {
         val server = tls.serverSocketFactory.createServerSocket() as SSLServerSocket
         server.reuseAddress = true
         server.enabledProtocols = server.supportedProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }.toTypedArray()
-        server.bind(InetSocketAddress(PORT), 6)
+        server.bind(address, 6)
         return server to FamilyProtocol.encode(cert.encoded)
     }
 
-    fun exchange(peer: JSONObject, request: JSONObject): JSONObject {
+    fun exchange(peer: JSONObject, request: JSONObject, port: Int = PORT): JSONObject {
         val bytes = Base64.getUrlDecoder().decode(peer.getString("cert"))
         val anchor = CertificateFactory.getInstance("X.509").generateCertificate(ByteArrayInputStream(bytes))
         val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
@@ -79,7 +83,7 @@ internal object FamilyTransport {
         require(host.matches(Regex("[a-zA-Z0-9.:-]{1,253}")))
         val response = (tls.socketFactory.createSocket() as SSLSocket).use { socket ->
             socket.soTimeout = 12000
-            socket.connect(InetSocketAddress(host, PORT), 7000)
+            socket.connect(InetSocketAddress(host, port), 7000)
             socket.startHandshake()
             check(socket.session.peerCertificates.first() == anchor)
             FamilyProtocol.write(socket.outputStream, request)

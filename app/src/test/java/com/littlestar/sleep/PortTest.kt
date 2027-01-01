@@ -56,6 +56,38 @@ class PortTest {
         assertTrue(text.contains("最近作息如何"))
     }
 
+    @get:org.junit.Rule val temporary = org.junit.rules.TemporaryFolder()
+
+    @Test fun encryptedFamilyExchange() {
+        val file = java.io.File(temporary.root, "host.p12")
+        val password = FamilyProtocol.token()
+        val tool = java.io.File(System.getProperty("java.home"), "bin/keytool")
+        val generate = ProcessBuilder(tool.path, "-genkeypair", "-alias", "host", "-keyalg", "EC",
+            "-groupname", "secp256r1", "-dname", "CN=LittleStarSleep", "-storetype", "PKCS12",
+            "-keystore", file.path, "-storepass", password, "-validity", "1").start()
+        assertEquals(0, generate.waitFor())
+        val keys = java.security.KeyStore.getInstance("PKCS12")
+        file.inputStream().use { keys.load(it, password.toCharArray()) }
+        val entry = keys.getEntry("host", java.security.KeyStore.PasswordProtection(password.toCharArray()))
+        val address = java.net.InetSocketAddress("127.0.0.1", 0)
+        val (server, pin) = FamilyTransport.listen(entry as java.security.KeyStore.PrivateKeyEntry, address)
+        server.use {
+            server.soTimeout = 5000
+            val host = java.util.concurrent.CompletableFuture.runAsync {
+                server.accept().use { peer ->
+                    peer.soTimeout = 5000
+                    val message = FamilyProtocol.read(peer.getInputStream())
+                    assertEquals("pull", message.getString("action"))
+                    FamilyProtocol.write(peer.getOutputStream(), FullBackupCodec.encodeRecord(row))
+                }
+            }
+            val link = JSONObject().put("host", "127.0.0.1").put("cert", pin)
+            val result = FamilyTransport.exchange(link, JSONObject().put("action", "pull"), server.localPort)
+            host.get()
+            assertEquals(row, FullBackupCodec.decodeRecord(result))
+        }
+    }
+
     @Test fun loopbackTransferRespectsPermissionsConflictsAndDeletion() {
         val guest = row.copy(babyId = 8, note = "家人补记")
         val base = JSONObject().put(row.date, FamilyProtocol.revision(row))

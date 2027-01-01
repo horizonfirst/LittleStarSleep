@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">小星眠</string>
     <string name="widget_name_large">小星眠 · 睡眠看板 (4×2)</string>
-    <string name="widget_desc_large">展示当前宝宝推算最佳上床时间与今晚状态，桌面一键点击「现在上床」「刚睡着」（兼容鸿蒙）</string>
+    <string name="widget_desc_large">展示当前宝宝推算最佳上床时间与今晚状态，桌面一键点击「现在上床」「熄灯哄睡」「刚睡着」（兼容鸿蒙）</string>
     <string name="widget_name_mini">小星眠 · 迷你打卡 (2×2)</string>
-    <string name="widget_desc_mini">精简版双按钮桌面卡片，夜间关灯单手一键记录上床与入睡</string>
+    <string name="widget_desc_mini">精简版双按钮桌面卡片，夜间关灯单手一键记录上床、熄灯与入睡</string>
 </resources>

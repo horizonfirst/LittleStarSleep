@@ -104,7 +104,9 @@ class SleepCoreTest {
 
     @Test
     fun databaseVersionAndMigrationGuardrailAreIntact() {
-        assertEquals(4, SleepDatabase.CURRENT_DB_VERSION)
+        assertEquals(5, SleepDatabase.CURRENT_DB_VERSION)
+        assertEquals(4, SleepDatabase.MIGRATION_4_5.startVersion)
+        assertEquals(5, SleepDatabase.MIGRATION_4_5.endVersion)
         assertEquals(3, SleepDatabase.MIGRATION_3_4.startVersion)
         assertEquals(4, SleepDatabase.MIGRATION_3_4.endVersion)
         assertEquals(2, SleepDatabase.MIGRATION_2_3.startVersion)

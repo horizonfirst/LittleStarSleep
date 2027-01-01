@@ -8,6 +8,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -50,8 +52,6 @@ import com.littlestar.sleep.domain.AgeSleepBenchmark
 import com.littlestar.sleep.domain.TimeUtils
 import com.littlestar.sleep.ui.ChartRange
 import com.littlestar.sleep.ui.theme.ChartBedtimeLine
-import com.littlestar.sleep.ui.theme.ChartLatencyFillDay
-import com.littlestar.sleep.ui.theme.ChartLatencyFillNight
 import com.littlestar.sleep.ui.theme.ChartNapBar
 import com.littlestar.sleep.ui.theme.ChartRecommendLine
 import com.littlestar.sleep.ui.theme.ChartSleepLine
@@ -63,6 +63,7 @@ import com.littlestar.sleep.ui.theme.StatusRefreshed
 import java.time.LocalDate
 import kotlin.math.abs
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SleepTrendChart(
     records: List<SleepRecord>,
@@ -88,16 +89,16 @@ fun SleepTrendChart(
         mutableStateOf(chartSlots.indexOfLast { it.second != null }.takeIf { it >= 0 })
     }
 
+    val lightsColor = if (glass.isDark) Color(0xFFFFD788) else Color(0xFFB5740A)
     Column(modifier = modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.CenterVertically
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            LegendItem(color = ChartBedtimeLine, label = "上床时间")
-            LegendItem(color = ChartSleepLine, label = "入睡时间")
+            LegendItem(color = ChartBedtimeLine, label = "上床")
+            LegendItem(color = lightsColor, label = "熄灯")
+            LegendItem(color = ChartSleepLine, label = "入睡")
             if (recommendedBedtimeMinutes != null) {
                 LegendItem(color = ChartRecommendLine, label = "推荐上床", isDashed = true)
             }
@@ -136,7 +137,6 @@ fun SleepTrendChart(
         val density = LocalDensity.current
         val axisHex = if (glass.isDark) "#9CA3C4" else "#64748B"
         val gridColor = if (glass.isDark) Color(0x28FFFFFF) else Color(0x266366F1)
-        val fillColor = if (glass.isDark) ChartLatencyFillNight else ChartLatencyFillDay
 
         val labelPaint = remember(density, axisHex) {
             Paint().apply {
@@ -256,14 +256,6 @@ fun SleepTrendChart(
             }
 
             if (validPoints.size >= 2) {
-                val fillPath = Path().apply {
-                    moveTo(validPoints.first().second.x, validPoints.first().second.y)
-                    for (i in 1 until validPoints.size) lineTo(validPoints[i].second.x, validPoints[i].second.y)
-                    for (i in validPoints.size - 1 downTo 0) lineTo(validPoints[i].third.x, validPoints[i].third.y)
-                    close()
-                }
-                drawPath(path = fillPath, color = fillColor)
-
                 val bedPath = Path().apply {
                     moveTo(validPoints.first().second.x, validPoints.first().second.y)
                     for (i in 1 until validPoints.size) lineTo(validPoints[i].second.x, validPoints[i].second.y)
@@ -293,6 +285,17 @@ fun SleepTrendChart(
                 )
             }
 
+            // 只连接相邻且都记录了熄灯时间的日期。
+            var previousLights: Offset? = null
+            chartSlots.forEachIndexed { index, slot ->
+                val point = slot.second?.lightsOutMinutes?.let { Offset(xForIndex(index), yForMinutes(it)) }
+                val last = previousLights
+                if (point != null && last != null) {
+                    drawLine(lightsColor, last, point, strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                }
+                previousLights = point
+            }
+
             selectedIndex?.let { selIdx ->
                 if (selIdx in chartSlots.indices) {
                     val selX = xForIndex(selIdx)
@@ -319,6 +322,11 @@ fun SleepTrendChart(
 
                 val rec = chartSlots[idx].second
                 if (rec != null) {
+                    rec.lightsOutMinutes?.let {
+                        val point = Offset(bedPt.x, yForMinutes(it))
+                        drawCircle(Color.White, radius = r + 1.dp.toPx(), center = point)
+                        drawCircle(lightsColor, radius = r, center = point)
+                    }
                     val statusColor = when (rec.wakeUpStatus) {
                         WakeUpStatus.REFRESHED -> StatusRefreshed
                         WakeUpStatus.MILD_RELUCTANCE -> StatusMild
@@ -371,41 +379,33 @@ fun SleepTrendChart(
                 color = glass.chipSurface,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        val specialSuffix = if (selectedRecord.excludeFromAnalysis) " · 特殊日(不入推算)" else ""
-                        Text(
-                            text = TimeUtils.formatChineseDate(selectedSlot.first) + specialSuffix,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = glass.textPrimary
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "上床 ${TimeUtils.formatOffsetMinutes(selectedRecord.bedtimeMinutes)} · " +
-                                "入睡 ${TimeUtils.formatOffsetMinutes(selectedRecord.sleepTimeMinutes)} " +
-                                "(耗时${selectedRecord.sleepLatencyMinutes}分)",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontSize = 13.sp,
-                            color = glass.textPrimary
-                        )
-                        if (selectedRecord.totalDaytimeNapMinutes > 0 || selectedRecord.nightWakings.isNotEmpty()) {
-                            val napStr = if (selectedRecord.totalDaytimeNapMinutes > 0) {
-                                "白天小睡 ${TimeUtils.formatDuration(selectedRecord.totalDaytimeNapMinutes)}"
-                            } else "无白天小睡"
-                            val wakStr = if (selectedRecord.nightWakings.isNotEmpty()) {
-                                " · 夜醒${selectedRecord.nightWakings.size}次"
-                            } else ""
-                            Text(text = napStr + wakStr, fontSize = 11.sp, color = glass.textSecondary)
-                        }
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        val specialSuffix = if (selectedRecord.excludeFromAnalysis) " · 特殊日" else ""
+                        Text(TimeUtils.formatChineseDate(selectedSlot.first) + specialSuffix,
+                            fontSize = 12.sp, fontWeight = FontWeight.Bold, color = glass.textPrimary)
+                        StatusBadge(status = selectedRecord.wakeUpStatus)
                     }
-                    StatusBadge(status = selectedRecord.wakeUpStatus)
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        LegendItem(ChartBedtimeLine, "上床 ${TimeUtils.formatOffsetMinutes(selectedRecord.bedtimeMinutes)}")
+                        LegendItem(lightsColor, "熄灯 ${selectedRecord.lightsOutMinutes?.let(TimeUtils::formatOffsetMinutes) ?: "未记录"}")
+                        LegendItem(ChartSleepLine, "入睡 ${TimeUtils.formatOffsetMinutes(selectedRecord.sleepTimeMinutes)}")
+                    }
+                    Text(selectedRecord.sleepLatencyMinutes?.let { "哄睡耗时 ${TimeUtils.formatDuration(it)}" }
+                        ?: "未记录熄灯时间，无法计算哄睡耗时",
+                        fontSize = 13.sp, fontWeight = FontWeight.Bold, color = glass.textPrimary)
+                    if (selectedRecord.totalDaytimeNapMinutes > 0 || selectedRecord.nightWakings.isNotEmpty()) {
+                        val napStr = if (selectedRecord.totalDaytimeNapMinutes > 0) {
+                            "白天小睡 ${TimeUtils.formatDuration(selectedRecord.totalDaytimeNapMinutes)}"
+                        } else "无白天小睡"
+                        val wakStr = if (selectedRecord.nightWakings.isNotEmpty()) {
+                            " · 夜醒${selectedRecord.nightWakings.size}次"
+                        } else ""
+                        Text(text = napStr + wakStr, fontSize = 11.sp, color = glass.textSecondary)
+                    }
                 }
             }
         }
@@ -415,6 +415,7 @@ fun SleepTrendChart(
 /**
  * 24 小时总睡眠时长堆叠柱状图（夜间睡眠 + 白天小睡 + AASM 推荐区间阴影带）
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TotalSleepBarChart(
     records: List<SleepRecord>,
@@ -590,25 +591,34 @@ fun TotalSleepBarChart(
             val nightMin = selRec.totalNightSleepMinutes ?: 0
             val napMin = selRec.totalDaytimeNapMinutes
             Surface(shape = RoundedCornerShape(14.dp), color = glass.chipSurface, modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Column {
-                        Text(TimeUtils.formatChineseDate(sel.first), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = glass.textPrimary)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         Text(
-                            text = "夜睡 ${TimeUtils.formatDuration(nightMin)} + 白天小睡 ${TimeUtils.formatDuration(napMin)}",
-                            fontSize = 12.sp,
-                            color = glass.textSecondary
+                            TimeUtils.formatChineseDate(sel.first),
+                            modifier = Modifier.align(Alignment.CenterVertically).padding(end = 8.dp),
+                            fontSize = 12.sp, fontWeight = FontWeight.Bold, color = glass.textPrimary
+                        )
+                        Text(
+                            text = "合计 ${TimeUtils.formatDuration(nightMin + napMin)}",
+                            fontSize = 15.sp, fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
-                    Text(
-                        text = "合计 ${TimeUtils.formatDuration(nightMin + napMin)}",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        LegendItem(ChartBedtimeLine, "夜睡 ${TimeUtils.formatDuration(nightMin)}")
+                        LegendItem(ChartNapBar, "小睡 ${TimeUtils.formatDuration(napMin)}")
+                    }
                 }
             }
         }

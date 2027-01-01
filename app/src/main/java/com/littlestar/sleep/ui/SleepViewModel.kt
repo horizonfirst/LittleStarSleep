@@ -13,11 +13,9 @@ import com.littlestar.sleep.data.BedtimeReminderSettings
 import com.littlestar.sleep.data.MorningReminderSettings
 import com.littlestar.sleep.data.NapEntry
 import com.littlestar.sleep.data.NightWakingEntry
-import com.littlestar.sleep.data.OngoingNapSession
 import com.littlestar.sleep.data.SleepExtrasCodec
 import com.littlestar.sleep.data.SleepRecord
 import com.littlestar.sleep.data.SleepRepository
-import com.littlestar.sleep.data.SoothingSession
 import com.littlestar.sleep.data.ThemeMode
 import com.littlestar.sleep.data.WakeUpStatus
 import com.littlestar.sleep.domain.AiSleepClient
@@ -56,6 +54,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 
 enum class ChartRange(val days: Int, val label: String) {
@@ -71,6 +70,7 @@ data class PendingImport(
 data class RecordEditorState(
     val stage: String = "record",
     val selectedDate: LocalDate = TimeUtils.currentSleepTargetDate(),
+    val lightsOutMinutes: Int? = null,
     val bedtimeMinutes: Int = TimeUtils.nightClockToOffsetMinutes(20, 45),
     val sleepTimeMinutes: Int = TimeUtils.nightClockToOffsetMinutes(21, 5),
     val wakeUpTimeMinutes: Int? = null,
@@ -82,6 +82,40 @@ data class RecordEditorState(
     val note: String = "",
     val excludeFromAnalysis: Boolean = false,
     val isExistingRecord: Boolean = false
+)
+
+internal fun RecordEditorState.toRecord(babyId: Long) = SleepRecord(
+    babyId = babyId,
+    date = TimeUtils.formatDate(selectedDate),
+    bedtimeMinutes = bedtimeMinutes,
+    lightsOutMinutes = lightsOutMinutes,
+    sleepTimeMinutes = sleepTimeMinutes.coerceAtLeast(bedtimeMinutes),
+    wakeUpTimeMinutes = wakeUpTimeMinutes,
+    wakeUpStatusCode = wakeUpStatus.code,
+    napsSerialized = SleepExtrasCodec.encodeNaps(naps),
+    nightWakingsSerialized = SleepExtrasCodec.encodeNightWakings(nightWakings),
+    bedtimeTags = SleepExtrasCodec.encodeCsvSet(selectedTags),
+    completedRituals = SleepExtrasCodec.encodeCsvSet(completedRituals),
+    note = note.trim(),
+    excludeFromAnalysis = excludeFromAnalysis,
+    stage = if (wakeUpTimeMinutes != null) "record" else stage
+)
+
+internal fun SleepRecord.toEditorState() = RecordEditorState(
+    selectedDate = TimeUtils.parseDate(date),
+    stage = stage,
+    bedtimeMinutes = bedtimeMinutes,
+    lightsOutMinutes = lightsOutMinutes,
+    sleepTimeMinutes = sleepTimeMinutes,
+    wakeUpTimeMinutes = wakeUpTimeMinutes,
+    wakeUpStatus = wakeUpStatus,
+    naps = naps,
+    nightWakings = nightWakings,
+    selectedTags = bedtimeTagSet,
+    completedRituals = completedRitualSet,
+    note = note,
+    excludeFromAnalysis = excludeFromAnalysis,
+    isExistingRecord = true
 )
 
 data class AiDraftTestState(
@@ -109,8 +143,10 @@ class SleepViewModel(
     fun saveCare(old: SleepRecord?, next: SleepRecord, finished: () -> Unit) {
         if (locked() || next.babyId != _activeBabyId.value) return
         viewModelScope.launch {
-            val changed = database.sleepDao().replaceIfUnchanged(next.babyId, next.date, old,
-                next.copy(updatedAt = System.currentTimeMillis()))
+            val changed = editorMutex.withLock {
+                database.sleepDao().replaceIfUnchanged(next.babyId, next.date, old,
+                    next.copy(updatedAt = System.currentTimeMillis()))
+            }
             if (changed) {
                 SleepWidgetProvider.updateAllWidgetsAsync(appContext)
                 if (_activeBabyId.value == next.babyId) finished()
@@ -165,7 +201,7 @@ class SleepViewModel(
             val twoDaysAgo = TimeUtils.formatDate(LocalDate.now().minusDays(2))
             list.firstOrNull {
                 (it.date == yesterday || it.date == twoDaysAgo) &&
-                    it.wakeUpStatus == WakeUpStatus.PENDING
+                    it.stage == "record" && it.wakeUpStatus == WakeUpStatus.PENDING
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
@@ -179,12 +215,6 @@ class SleepViewModel(
 
     private val _lastAutoSaveLabel = MutableStateFlow<String?>(null)
     val lastAutoSaveLabel: StateFlow<String?> = _lastAutoSaveLabel.asStateFlow()
-
-    private val _soothingSession = MutableStateFlow(AppPreferences.getSoothingSession(appContext))
-    val soothingSession: StateFlow<SoothingSession?> = _soothingSession.asStateFlow()
-
-    private val _ongoingNapSession = MutableStateFlow(AppPreferences.getOngoingNapSession(appContext))
-    val ongoingNapSession: StateFlow<OngoingNapSession?> = _ongoingNapSession.asStateFlow()
 
     private val _chartRange = MutableStateFlow(ChartRange.WEEK)
     val chartRange: StateFlow<ChartRange> = _chartRange.asStateFlow()
@@ -249,6 +279,7 @@ class SleepViewModel(
     init {
         viewModelScope.launch {
             val defaultBaby = repository.ensureDefaultBaby()
+            migrateLegacyNap()
             val savedId = AppPreferences.getActiveBabyId(appContext)
             val validBaby = repository.getBabyById(savedId) ?: defaultBaby
             _activeBabyId.value = validBaby.id
@@ -276,6 +307,29 @@ class SleepViewModel(
                 settings = _morningReminder.value
             )
         }
+    }
+
+    private suspend fun migrateLegacyNap() {
+        val session = AppPreferences.getOngoingNapSession(appContext) ?: return
+        val now = LocalDateTime.now()
+        val baby = repository.getBabyById(session.babyId)
+        if (baby != null && !family.readOnly(baby) && session.date == now.toLocalDate().toString() &&
+            session.startDayMinutes in 0..(now.hour * 60 + now.minute)) {
+            val records = repository.getRecordsOnce(baby.id)
+            val old = records.firstOrNull { it.date == session.date }
+            val draft = old ?: CareLogic.draft(baby.id, session.date)
+            val start = now.toLocalDate().atStartOfDay().plusMinutes(session.startDayMinutes.toLong())
+            val active = try {
+                CareLogic.startNap(draft, records, start)
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+            if (active == null || !database.sleepDao().replaceIfUnchanged(
+                    baby.id, session.date, old, active.copy(updatedAt = System.currentTimeMillis()))) {
+                postMessage("旧版小睡计时与现有记录冲突，请核对后补记（${TimeUtils.formatDayMinutes(session.startDayMinutes)} 开始）")
+            }
+        }
+        AppPreferences.clearOngoingNapSession(appContext)
     }
 
     // ==================== 宝宝管理与切换 ====================
@@ -382,21 +436,7 @@ class SleepViewModel(
             editorBaby = babyId
             _lastAutoSaveLabel.value = null
             if (existing != null) {
-                _editorState.value = RecordEditorState(
-                    selectedDate = date,
-                    stage = existing.stage,
-                    bedtimeMinutes = existing.bedtimeMinutes,
-                    sleepTimeMinutes = existing.sleepTimeMinutes,
-                    wakeUpTimeMinutes = existing.wakeUpTimeMinutes,
-                    wakeUpStatus = existing.wakeUpStatus,
-                    naps = existing.naps,
-                    nightWakings = existing.nightWakings,
-                    selectedTags = existing.bedtimeTagSet,
-                    completedRituals = existing.completedRitualSet,
-                    note = existing.note,
-                    excludeFromAnalysis = existing.excludeFromAnalysis,
-                    isExistingRecord = true
-                )
+                _editorState.value = existing.toEditorState()
             } else {
                 val recBed = analysis.value.recommendedBedtimeMinutes
                     ?: TimeUtils.nightClockToOffsetMinutes(20, 45)
@@ -404,6 +444,7 @@ class SleepViewModel(
                     ?: TimeUtils.nightClockToOffsetMinutes(21, 5)
                 _editorState.value = RecordEditorState(
                     selectedDate = date,
+                    stage = if (date == LocalDate.now()) "draft" else "record",
                     bedtimeMinutes = recBed,
                     sleepTimeMinutes = recSleep,
                     wakeUpTimeMinutes = null,
@@ -433,22 +474,7 @@ class SleepViewModel(
         val version = editorVersion
         if (babyId < 0 || locked()) return
         viewModelScope.launch {
-            val record = SleepRecord(
-                babyId = babyId,
-                date = TimeUtils.formatDate(state.selectedDate),
-                bedtimeMinutes = state.bedtimeMinutes,
-                sleepTimeMinutes = state.sleepTimeMinutes.coerceAtLeast(state.bedtimeMinutes),
-                wakeUpTimeMinutes = state.wakeUpTimeMinutes,
-                wakeUpStatusCode = state.wakeUpStatus.code,
-                napsSerialized = SleepExtrasCodec.encodeNaps(state.naps),
-                nightWakingsSerialized = SleepExtrasCodec.encodeNightWakings(state.nightWakings),
-                bedtimeTags = SleepExtrasCodec.encodeCsvSet(state.selectedTags),
-                completedRituals = SleepExtrasCodec.encodeCsvSet(state.completedRituals),
-                note = state.note.trim(),
-                excludeFromAnalysis = state.excludeFromAnalysis,
-                updatedAt = System.currentTimeMillis(),
-                stage = if (state.wakeUpTimeMinutes != null || state.stage in listOf("draft","nap")) "record" else state.stage
-            )
+            val record = state.toRecord(babyId)
             editorMutex.withLock {
                 if (editorBaby != -1L && editorBaby != babyId) return@launch
                 if (!database.sleepDao().replaceIfUnchanged(babyId, record.date, editorOriginal, record)) {
@@ -467,71 +493,78 @@ class SleepViewModel(
         }
     }
 
-    fun quickCheckInBedtimeNow() {
-        if (_editorState.value.selectedDate != TimeUtils.currentSleepTargetDate()) return postMessage("历史记录请用时间选择器修改")
-        val nowOffset = TimeUtils.currentNightOffsetMinutes()
-        val targetDate = TimeUtils.currentSleepTargetDate()
+    private fun changeEditorTimes(change: (SleepRecord) -> SleepRecord) {
+        if (editorBaby < 0 || editorBaby != _activeBabyId.value || locked()) return
         val current = _editorState.value
+        val next = try {
+            change(current.toRecord(editorBaby))
+        } catch (e: IllegalArgumentException) {
+            return postMessage(e.message ?: "请核对时间")
+        }
         _editorState.value = current.copy(
-            selectedDate = targetDate,
-            stage = "soothe",
-            bedtimeMinutes = nowOffset,
-            sleepTimeMinutes = nowOffset
+            stage = next.stage, bedtimeMinutes = next.bedtimeMinutes,
+            lightsOutMinutes = next.lightsOutMinutes, sleepTimeMinutes = next.sleepTimeMinutes,
+            naps = next.naps
         )
-        val babyId = activeBaby.value?.id ?: _activeBabyId.value
-        val session = SoothingSession(
-            babyId = babyId,
-            date = TimeUtils.formatDate(targetDate),
-            startMillis = System.currentTimeMillis()
-        )
-        AppPreferences.setSoothingSession(appContext, session)
-        _soothingSession.value = session
-        persistEditorNow("已记录上床时间 ${TimeUtils.formatOffsetMinutes(nowOffset)}，开始哄睡计时")
+        persistEditorNow()
     }
 
-    fun quickCheckInSleepNow() {
-        val nowOffset = TimeUtils.currentNightOffsetMinutes()
-        val current = _editorState.value
-        _editorState.value = current.copy(
-            stage = "sleep",
-            sleepTimeMinutes = nowOffset.coerceAtLeast(current.bedtimeMinutes)
-        )
-        AppPreferences.clearSoothingSession(appContext)
-        _soothingSession.value = null
-        val latency = (nowOffset - current.bedtimeMinutes).coerceAtLeast(0)
-        persistEditorNow("已自动保存入睡时间 ${TimeUtils.formatOffsetMinutes(nowOffset)}（入睡耗时 ${latency} 分钟）")
+    fun checkInNightNow(next: String) = changeEditorTimes { row ->
+        val now = LocalDateTime.now()
+        require(row.date == TimeUtils.currentSleepTargetDate(now.toLocalDate(), now.toLocalTime()).toString()) {
+            "历史记录请用时间选择器修改"
+        }
+        CareLogic.checkInNight(row, next, CareLogic.offset(row.date, now))
     }
 
-    fun dismissSoothingSession() {
-        AppPreferences.clearSoothingSession(appContext)
-        _soothingSession.value = null
-    }
+    fun undoEditorNight() = changeEditorTimes(CareLogic::undoNight)
 
     fun quickCheckInWakeUpNow() {
         val nowMorning = TimeUtils.currentMorningOffsetMinutes()
-        _editorState.value = _editorState.value.copy(wakeUpTimeMinutes = nowMorning)
+        _editorState.value = _editorState.value.copy(stage = "record", wakeUpTimeMinutes = nowMorning)
         persistEditorNow("已自动保存起床时间 ${TimeUtils.formatOffsetMinutes(nowMorning)}")
     }
 
-    fun updateBedtime(offsetMinutes: Int) {
-        val current = _editorState.value
-        _editorState.value = current.copy(
+    fun updateBedtime(offsetMinutes: Int) = changeEditorTimes { row ->
+        require(row.lightsOutMinutes == null || offsetMinutes <= row.lightsOutMinutes) { "上床时间不能晚于熄灯时间" }
+        row.copy(
+            stage = if (row.stage == "draft") "bed" else row.stage,
             bedtimeMinutes = offsetMinutes,
-            sleepTimeMinutes = current.sleepTimeMinutes.coerceAtLeast(offsetMinutes)
+            sleepTimeMinutes = if (row.stage == "bed" || row.stage == "draft") offsetMinutes
+                else row.sleepTimeMinutes.coerceAtLeast(offsetMinutes)
         )
-        persistEditorNow()
     }
 
-    fun updateSleepTime(offsetMinutes: Int) {
-        val current = _editorState.value
-        _editorState.value = current.copy(
-            sleepTimeMinutes = offsetMinutes.coerceAtLeast(current.bedtimeMinutes)
+    fun updateLightsOut(offsetMinutes: Int?) = changeEditorTimes { row ->
+        require(row.stage != "draft") { "请先记录上床时间" }
+        val pending = row.stage == "bed" || row.stage == "soothe"
+        require(offsetMinutes == null || offsetMinutes >= row.bedtimeMinutes) { "熄灯时间不能早于上床时间" }
+        require(pending || offsetMinutes == null || offsetMinutes <= row.sleepTimeMinutes) { "熄灯时间不能晚于入睡时间" }
+        row.copy(
+            stage = if (!pending) row.stage else if (offsetMinutes == null) "bed" else "soothe",
+            lightsOutMinutes = offsetMinutes,
+            sleepTimeMinutes = if (pending) offsetMinutes ?: row.bedtimeMinutes else row.sleepTimeMinutes
         )
-        persistEditorNow()
+    }
+
+    fun updateSleepTime(offsetMinutes: Int) = changeEditorTimes { row ->
+        require(offsetMinutes >= (row.lightsOutMinutes ?: row.bedtimeMinutes)) { "入睡时间不能早于上床或熄灯时间" }
+        row.copy(
+            stage = when (row.stage) {
+                "bed", "soothe" -> "sleep"
+                "draft" -> "record"
+                else -> row.stage
+            },
+            sleepTimeMinutes = offsetMinutes
+        )
     }
 
     fun updateWakeUpTime(offsetMinutes: Int?) {
-        _editorState.value = _editorState.value.copy(wakeUpTimeMinutes = offsetMinutes)
+        val current = _editorState.value
+        _editorState.value = current.copy(
+            stage = if (offsetMinutes != null) "record" else current.stage,
+            wakeUpTimeMinutes = offsetMinutes
+        )
         persistEditorNow()
     }
 
@@ -545,40 +578,16 @@ class SleepViewModel(
         persistEditorNow(if (excluded) "已标记为特殊日，将不拉偏最佳作息推算" else "已恢复参与最佳作息推算")
     }
 
-    fun toggleOngoingNapNow() {
-        val existing = _ongoingNapSession.value
-        val babyId = activeBaby.value?.id ?: _activeBabyId.value
-        val now = LocalTime.now()
-        val nowDayMin = TimeUtils.dayClockToMinutes(now.hour, now.minute)
-
-        if (existing != null && existing.babyId == babyId) {
-            AppPreferences.clearOngoingNapSession(appContext)
-            _ongoingNapSession.value = null
-            val endMin = nowDayMin.coerceAtLeast(existing.startDayMinutes)
-            addNap(existing.startDayMinutes, endMin)
-            _snackbarMessage.value = "已自动记录本次小睡（${TimeUtils.formatDayMinutes(existing.startDayMinutes)}-${TimeUtils.formatDayMinutes(endMin)}）"
-        } else {
-            val session = OngoingNapSession(
-                babyId = babyId,
-                date = TimeUtils.formatDate(_editorState.value.selectedDate),
-                startDayMinutes = nowDayMin,
-                startMillis = System.currentTimeMillis()
-            )
-            AppPreferences.setOngoingNapSession(appContext, session)
-            _ongoingNapSession.value = session
-            _snackbarMessage.value = "已开始小睡计时（${TimeUtils.formatDayMinutes(nowDayMin)}），醒来后点「刚睡醒」自动入账"
-        }
+    fun toggleOngoingNapNow() = changeEditorTimes { row ->
+        val now = LocalDateTime.now()
+        if (row.stage == "nap") CareLogic.finishNap(row, now)
+        else CareLogic.startNap(row, allRecords.value, now)
     }
 
-    fun addNap(startDayMinutes: Int, endDayMinutes: Int) {
-        val current = _editorState.value
-        if (current.naps.size >= 3) {
-            _snackbarMessage.value = "单日最多添加 3 次白天小睡"
-            return
-        }
-        val entry = NapEntry(startDayMinutes, endDayMinutes.coerceAtLeast(startDayMinutes))
-        _editorState.value = current.copy(naps = (current.naps + entry).sortedBy { it.startMinutes })
-        persistEditorNow()
+    fun cancelOngoingNap() = changeEditorTimes(CareLogic::cancelNap)
+
+    fun addNap(startDayMinutes: Int, endDayMinutes: Int) = changeEditorTimes { row ->
+        CareLogic.addNap(row, startDayMinutes, endDayMinutes)
     }
 
     fun removeNap(index: Int) {
@@ -1113,15 +1122,15 @@ class SleepViewModel(
     // ==================== CSV 备份与兼容恢复 ====================
 
     fun buildCsvContent(): String {
-        val header = "日期,上床时间,入睡时间,入睡耗时(分钟),起床时间,总睡眠(分钟),起床状态,备注,白天小睡,夜醒记录,睡前标签,特殊日,状态,仪式"
+        val header = "日期,上床时间,入睡时间,熄灯后入睡耗时(分钟),起床时间,总睡眠(分钟),起床状态,备注,白天小睡,夜醒记录,睡前标签,特殊日,状态,仪式,熄灯时间"
         val rows = allRecords.value.sortedBy { it.date }.map { r ->
             val bed = TimeUtils.formatOffsetMinutes(r.bedtimeMinutes)
-            val sleep = TimeUtils.formatOffsetMinutes(r.sleepTimeMinutes)
+            val sleep = if (r.stage in listOf("bed", "soothe")) "" else TimeUtils.formatOffsetMinutes(r.sleepTimeMinutes)
             val wake = r.wakeUpTimeMinutes?.let { TimeUtils.formatOffsetMinutes(it) } ?: ""
             val total = r.total24hSleepMinutes?.toString() ?: r.totalNightSleepMinutes?.toString() ?: ""
             val safeNote = r.note.replace(",", "，").replace("\r", " ").replace("\n", " ")
             val special = if (r.excludeFromAnalysis) "是" else "否"
-            "${r.date},$bed,$sleep,${r.sleepLatencyMinutes},$wake,$total,${r.wakeUpStatus.label},$safeNote,${r.napsSerialized},${r.nightWakingsSerialized},${r.bedtimeTags},$special,${r.stage},${r.completedRituals.replace(",", "，")}"
+            "${r.date},$bed,$sleep,${r.sleepLatencyMinutes ?: ""},$wake,$total,${r.wakeUpStatus.label},$safeNote,${r.napsSerialized},${r.nightWakingsSerialized},${r.bedtimeTags},$special,${r.stage},${r.completedRituals.replace(",", "，")},${r.lightsOutMinutes?.let(TimeUtils::formatOffsetMinutes).orEmpty()}"
         }
         return (listOf(header) + rows).joinToString("\n")
     }
@@ -1137,8 +1146,10 @@ class SleepViewModel(
                 val dateStr = cols[0].trim()
                 if (!dateRegex.matches(dateStr) || runCatching { LocalDate.parse(dateStr) }.isFailure) continue
                 val bed = TimeUtils.parseClockToNightOffset(cols[1]) ?: continue
-                val sleepRaw = TimeUtils.parseClockToNightOffset(cols[2]) ?: bed
-                val sleep = sleepRaw.coerceAtLeast(bed)
+                val stage = cols.getOrNull(12)?.takeIf { it in listOf("draft","bed","soothe","nap","sleep","awake","again") } ?: "record"
+                val lightsRaw = cols.getOrNull(14)?.let(TimeUtils::parseClockToNightOffset)
+                val sleep = (TimeUtils.parseClockToNightOffset(cols[2]) ?: lightsRaw ?: bed).coerceAtLeast(bed)
+                val lights = lightsRaw?.takeIf { it in bed..sleep }
                 val wake = cols.getOrNull(4)?.takeIf { it.isNotBlank() }
                     ?.let { TimeUtils.parseClockToMorningOffset(it) }
                 val statusStr = cols.getOrNull(6)?.trim() ?: ""
@@ -1162,7 +1173,8 @@ class SleepViewModel(
                         nightWakingsSerialized = cols.getOrNull(9)?.trim() ?: "",
                         bedtimeTags = cols.getOrNull(10)?.trim() ?: "",
                         excludeFromAnalysis = excludeFlag,
-                        stage = cols.getOrNull(12)?.takeIf { it in listOf("draft","soothe","nap","sleep","awake","again") } ?: "record",
+                        lightsOutMinutes = lights,
+                        stage = if (stage == "soothe" && lights == null) "bed" else stage,
                         completedRituals = cols.getOrNull(13).orEmpty()
                     )
                 )

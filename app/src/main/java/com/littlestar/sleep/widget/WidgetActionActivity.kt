@@ -7,8 +7,7 @@ import android.os.Looper
 import android.widget.Toast
 import com.littlestar.sleep.data.AppPreferences
 import com.littlestar.sleep.data.SleepDatabase
-import com.littlestar.sleep.data.SleepRecord
-import com.littlestar.sleep.data.WakeUpStatus
+import com.littlestar.sleep.domain.CareLogic
 import com.littlestar.sleep.domain.TimeUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,7 +23,7 @@ class WidgetActionActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val actionType = intent?.getStringExtra(EXTRA_ACTION_TYPE)
-        if (actionType == ACTION_BEDTIME || actionType == ACTION_SLEEP) {
+        if (actionType == ACTION_BEDTIME || actionType == ACTION_LIGHTS_OUT || actionType == ACTION_SLEEP) {
             val appContext = applicationContext
             CoroutineScope(Dispatchers.IO).launch {
                 val dao = SleepDatabase.getInstance(appContext).sleepDao()
@@ -33,63 +32,27 @@ class WidgetActionActivity : Activity() {
                 val babyId = baby?.id ?: 1L
                 val babyName = baby?.name ?: "宝宝"
 
-                val targetDate = TimeUtils.currentSleepTargetDate()
-                val dateKey = TimeUtils.formatDate(targetDate)
-                val nowOffset = TimeUtils.currentNightOffsetMinutes()
+                val now = java.time.LocalDateTime.now()
+                val dateKey = TimeUtils.currentSleepTargetDate(now.toLocalDate(), now.toLocalTime()).toString()
+                val nowOffset = CareLogic.offset(dateKey, now)
                 val nowText = TimeUtils.formatOffsetMinutes(nowOffset)
                 val existing = dao.getRecord(babyId, dateKey)
 
                 val msg = if (baby != null && com.littlestar.sleep.domain.FamilySync(appContext, this).readOnly(baby)) {
                     "家庭共享 · 仅可查看"
-                } else if (existing?.wakeUpTimeMinutes != null || existing?.stage in listOf("nap", "awake", "sleep", "again")) {
-                    "已有睡眠记录，请在小星眠中查看"
-                } else if (actionType == ACTION_BEDTIME) {
-                    val updated = if (existing != null) {
-                        existing.copy(
-                            bedtimeMinutes = nowOffset,
-                            stage = "soothe", sleepTimeMinutes = nowOffset,
-                            updatedAt = System.currentTimeMillis()
-                        )
-                    } else {
-                        SleepRecord(
-                            babyId = babyId,
-                            date = dateKey,
-                            bedtimeMinutes = nowOffset,
-                            sleepTimeMinutes = nowOffset,
-                            stage = "soothe",
-                            wakeUpTimeMinutes = null,
-                            wakeUpStatusCode = WakeUpStatus.PENDING.code
-                        )
-                    }
-                    if (!dao.replaceIfUnchanged(babyId, dateKey, existing, updated)) "记录已更改，请重新核对"
-                    else
-                    "小星眠（$babyName）：已记录上床时间 $nowText"
                 } else {
-                    val updated = if (existing != null) {
-                        existing.copy(
-                            stage = "sleep",
-                            bedtimeMinutes = if (existing.stage == "draft") nowOffset else existing.bedtimeMinutes,
-                            sleepTimeMinutes = if (existing.stage == "draft") nowOffset else nowOffset.coerceAtLeast(existing.bedtimeMinutes),
-                            updatedAt = System.currentTimeMillis()
-                        )
-                    } else {
-                        SleepRecord(
-                            babyId = babyId,
-                            date = dateKey,
-                            bedtimeMinutes = nowOffset,
-                            sleepTimeMinutes = nowOffset,
-                            stage = "sleep",
-                            wakeUpTimeMinutes = null,
-                            wakeUpStatusCode = WakeUpStatus.PENDING.code
-                        )
+                    val (stage, label) = when (actionType) {
+                        ACTION_BEDTIME -> "bed" to "已上床，熄灯后再开始哄睡"
+                        ACTION_LIGHTS_OUT -> "soothe" to "已熄灯，开始哄睡"
+                        else -> "sleep" to "已入睡"
                     }
-                    val saved = dao.replaceIfUnchanged(babyId, dateKey, existing, updated)
-                    val latency = updated.sleepLatencyMinutes
-                    if (!saved) "记录已更改，请重新核对"
-                    else if (latency > 0) {
-                        "小星眠（$babyName）：已记录入睡 $nowText（耗时${latency}分钟）"
-                    } else {
-                        "小星眠（$babyName）：已记录入睡时间 $nowText"
+                    try {
+                        val updated = CareLogic.checkInNight(existing ?: CareLogic.draft(babyId, dateKey),
+                            stage, nowOffset).copy(updatedAt = System.currentTimeMillis())
+                        if (!dao.replaceIfUnchanged(babyId, dateKey, existing, updated)) "记录已更改，请重新核对"
+                        else "$babyName · $nowText $label" + (updated.sleepLatencyMinutes?.let { "（哄睡${it}分钟）" } ?: "")
+                    } catch (e: IllegalArgumentException) {
+                        e.message ?: "请在小星眠中核对时间"
                     }
                 }
 
@@ -108,6 +71,7 @@ class WidgetActionActivity : Activity() {
     companion object {
         const val EXTRA_ACTION_TYPE = "extra_widget_action_type"
         const val ACTION_BEDTIME = "quick_bedtime"
+        const val ACTION_LIGHTS_OUT = "quick_lights_out"
         const val ACTION_SLEEP = "quick_sleep"
     }
 }

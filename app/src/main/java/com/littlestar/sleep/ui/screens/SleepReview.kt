@@ -72,14 +72,14 @@ internal fun SleepReview(kind: String, end: LocalDate, days: Int, records: List<
             Hint("完整记录 ${rows.size} / $span 晚 · 其中特殊日 ${rows.size - valid.size} 晚")
             if (kind != "24 小时时间轴") {
                 Text("平均夜眠  ${duration(rows.meanMinutes { it.totalNightSleepMinutes })}")
-                Text("平均入睡耗时  ${duration(rows.meanMinutes { it.sleepLatencyMinutes })}")
+                Text("平均哄睡耗时  ${duration(rows.meanMinutes { it.sleepLatencyMinutes })}")
                 Text("平均已记夜醒时长  ${duration(rows.meanMinutes { it.awakeMinutes })}")
             } else Hint("紫色夜睡 · 绿色小睡 · 橙色夜醒。以中午为起点，上午小睡显示在右侧。")
         }
         if (kind == "近期作息规律" || kind == "睡眠周报") {
             GlassCard {
                 Heading("睡眠节律")
-                Hint("平均上床 ${clock(stats.avgBedtimeMinutes)} · 平均入睡 ${clock(stats.avgSleepTimeMinutes)}")
+                Hint("平均上床 ${clock(stats.avgBedtimeMinutes)} · 平均熄灯 ${clock(valid.meanMinutes { it.lightsOutMinutes })} · 平均入睡 ${clock(stats.avgSleepTimeMinutes)}")
                 Hint("工作日 ${clock(stats.weekdayWeekend.weekdayAvgSleepMinutes)} · 周末 ${clock(stats.weekdayWeekend.weekendAvgSleepMinutes)}")
                 stats.insights.take(4).forEach { Hint(it) }
                 Hint(stats.confidence.detail)
@@ -90,7 +90,7 @@ internal fun SleepReview(kind: String, end: LocalDate, days: Int, records: List<
                 appendLine("${if (anonymous) "宝宝" else baby?.name} · ${baby?.formatAgeLabel()} · 作息记录")
                 appendLine("$first 至 $end，完整记录 ${rows.size} 晚")
                 rows.forEach {
-                    appendLine("${it.date} 上床 ${clock(it.bedtimeMinutes)}  入睡 ${clock(it.sleepTimeMinutes)}  起床 ${clock(it.wakeUpTimeMinutes)}")
+                    appendLine("${it.date} 上床 ${clock(it.bedtimeMinutes)}  熄灯 ${clock(it.lightsOutMinutes)}  入睡 ${clock(it.sleepTimeMinutes)}  起床 ${clock(it.wakeUpTimeMinutes)}")
                     appendLine("夜睡 ${duration(it.totalNightSleepMinutes)}  夜醒 ${it.nightWakings.size} 次/${it.awakeMinutes} 分  小睡 ${it.totalDaytimeNapMinutes} 分  ${it.wakeUpStatus.shortLabel}")
                 }
             }

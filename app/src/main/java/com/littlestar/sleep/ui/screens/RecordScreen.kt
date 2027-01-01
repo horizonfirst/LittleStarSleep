@@ -59,10 +59,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.littlestar.sleep.data.BabyProfile
 import com.littlestar.sleep.data.NapEntry
-import com.littlestar.sleep.data.OngoingNapSession
 import com.littlestar.sleep.data.SleepExtrasCodec
 import com.littlestar.sleep.data.SleepRecord
-import com.littlestar.sleep.data.SoothingSession
 import com.littlestar.sleep.data.WakeUpStatus
 import com.littlestar.sleep.domain.OptimalSleepAnalysis
 import com.littlestar.sleep.domain.SleepBenchmark
@@ -84,7 +82,7 @@ import kotlinx.coroutines.delay
 import java.time.LocalDate
 
 private enum class RecordWheelDialog {
-    NONE, BEDTIME, SLEEP_TIME, WAKE_TIME, NAP_START, NAP_END, WAKING_TIME
+    NONE, BEDTIME, LIGHTS_OUT, SLEEP_TIME, WAKE_TIME, NAP_START, NAP_END, WAKING_TIME
 }
 
 @Composable
@@ -92,8 +90,6 @@ fun RecordScreen(
     activeBaby: BabyProfile?,
     editorState: RecordEditorState,
     lastAutoSaveLabel: String?,
-    soothingSession: SoothingSession?,
-    ongoingNapSession: OngoingNapSession?,
     lastKnownNap: NapEntry?,
     analysis: OptimalSleepAnalysis,
     pendingRecentRecord: SleepRecord?,
@@ -101,9 +97,9 @@ fun RecordScreen(
     ritualSteps: List<String>,
     whiteNoiseState: WhiteNoiseState,
     onSelectDate: (LocalDate) -> Unit,
-    onQuickBedtimeNow: () -> Unit,
-    onQuickSleepNow: () -> Unit,
-    onDismissSoothing: () -> Unit,
+    onNightCheckIn: (String) -> Unit,
+    onUndoNight: () -> Unit,
+    onUpdateLightsOut: (Int?) -> Unit,
     onQuickWakeNow: () -> Unit,
     onUpdateBedtime: (Int) -> Unit,
     onUpdateSleepTime: (Int) -> Unit,
@@ -111,6 +107,7 @@ fun RecordScreen(
     onUpdateWakeUpStatus: (WakeUpStatus) -> Unit,
     onToggleExcludeSpecial: (Boolean) -> Unit,
     onToggleOngoingNap: () -> Unit,
+    onCancelOngoingNap: () -> Unit,
     onAddNap: (Int, Int) -> Unit,
     onRemoveNap: (Int) -> Unit,
     onAddNightWaking: (Int, String, Int) -> Unit,
@@ -126,8 +123,12 @@ fun RecordScreen(
     onOpenReminders: () -> Unit
 ) {
     val glass = LocalGlassColors.current
-    val today = remember { LocalDate.now() }
-    val latency = (editorState.sleepTimeMinutes - editorState.bedtimeMinutes).coerceAtLeast(0)
+    val today = LocalDate.now()
+    val lights = editorState.lightsOutMinutes
+    val stage = editorState.stage
+    val isTonight = editorState.selectedDate == TimeUtils.currentSleepTargetDate()
+    val pendingSleep = stage == "bed" || stage == "soothe" || stage == "draft"
+    val latency = lights?.takeUnless { pendingSleep }?.let { editorState.sleepTimeMinutes - it }
 
     var activeDialog by remember { mutableStateOf(RecordWheelDialog.NONE) }
     var tempNapStart by remember { mutableIntStateOf(12 * 60 + 30) }
@@ -147,8 +148,7 @@ fun RecordScreen(
         SleepBenchmark.computeWakeWindowSuggestion(lastNapEnd, activeBaby?.ageInMonths())
     }
 
-    val isSoothingThisBaby = soothingSession != null && soothingSession.babyId == (activeBaby?.id ?: soothingSession.babyId)
-    val isNapOngoingThisBaby = ongoingNapSession != null && ongoingNapSession.babyId == (activeBaby?.id ?: ongoingNapSession.babyId)
+    val napping = editorState.stage == "nap"
 
     Column(
         modifier = Modifier
@@ -157,14 +157,13 @@ fun RecordScreen(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. 正在哄睡中实时计时条（点「现在上床」后自动出现，带一键「刚睡着」和「白噪音」）
-        if (isSoothingThisBaby && soothingSession != null) {
+        if (stage == "soothe" && lights != null && isTonight) {
             SoothingLiveBanner(
-                startMillis = soothingSession.startMillis,
+                startMillis = editorState.selectedDate.atTime(12, 0).plusMinutes(lights.toLong())
+                    .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(),
                 whiteNoisePlaying = whiteNoiseState.isPlaying,
-                onMarkAsleep = onQuickSleepNow,
-                onToggleWhiteNoise = onToggleWhiteNoise,
-                onDismiss = onDismissSoothing
+                onMarkAsleep = { onNightCheckIn("sleep") },
+                onToggleWhiteNoise = onToggleWhiteNoise
             )
         }
 
@@ -246,7 +245,7 @@ fun RecordScreen(
         }
 
         // 6. 晚间睡眠时间（点击一键即自动保存）
-        GlassCard {
+        if (!napping) GlassCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -267,20 +266,32 @@ fun RecordScreen(
 
             CartoonTimeRow(
                 icon = CartoonIconKind.BEDTIME,
-                label = "上床准备睡觉",
-                timeText = TimeUtils.formatOffsetMinutes(editorState.bedtimeMinutes),
+                label = "上床时间",
+                timeText = if (stage == "draft") "未记录" else clock(editorState.bedtimeMinutes),
                 quickText = "现在上床",
                 onPick = { activeDialog = RecordWheelDialog.BEDTIME },
-                onQuickNow = onQuickBedtimeNow
+                showQuick = isTonight && stage == "draft",
+                onQuickNow = { onNightCheckIn("bed") }
+            )
+            Spacer(Modifier.height(8.dp))
+            CartoonTimeRow(
+                icon = CartoonIconKind.AI_SPARKLE,
+                label = "熄灯 · 开始哄睡",
+                timeText = clock(lights),
+                quickText = "现在熄灯",
+                onPick = { activeDialog = RecordWheelDialog.LIGHTS_OUT },
+                showQuick = isTonight && stage == "bed",
+                onQuickNow = { onNightCheckIn("soothe") }
             )
             Spacer(Modifier.height(8.dp))
             CartoonTimeRow(
                 icon = CartoonIconKind.SLEEP_MOON,
                 label = "实际睡着时间",
-                timeText = TimeUtils.formatOffsetMinutes(editorState.sleepTimeMinutes),
+                timeText = if (pendingSleep) "未记录" else clock(editorState.sleepTimeMinutes),
                 quickText = "刚睡着",
                 onPick = { activeDialog = RecordWheelDialog.SLEEP_TIME },
-                onQuickNow = onQuickSleepNow
+                showQuick = isTonight && stage == "soothe",
+                onQuickNow = { onNightCheckIn("sleep") }
             )
             Spacer(Modifier.height(10.dp))
             Surface(
@@ -293,14 +304,20 @@ fun RecordScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("预计入睡耗时", fontSize = 13.sp, color = glass.textSecondary)
+                    Text("熄灯后入睡耗时", fontSize = 13.sp, color = glass.textSecondary)
                     Text(
-                        text = TimeUtils.formatDuration(latency),
+                        text = if (stage == "soothe") "计时中" else duration(latency),
                         fontSize = 15.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
+            }
+            when {
+                stage == "bed" -> TextButton(onClick = onUndoNight) { Text("撤销上床") }
+                stage == "soothe" -> TextButton(onClick = onUndoNight) { Text("撤销熄灯") }
+                lights != null -> TextButton(onClick = { onUpdateLightsOut(null) }) { Text("清除熄灯时间") }
+                else -> Hint("读完绘本再记录熄灯时间，睡前阅读不计入哄睡。")
             }
         }
 
@@ -319,24 +336,24 @@ fun RecordScreen(
                         val napSum = editorState.naps.sumOf { it.durationMinutes }
                         Text(
                             text = when {
-                                isNapOngoingThisBaby && ongoingNapSession != null ->
-                                    "正在小睡中（${TimeUtils.formatDayMinutes(ongoingNapSession.startDayMinutes)} 开始）"
-                                editorState.naps.isEmpty() -> "一键打卡、复用上次，或手动拨码"
+                                napping ->
+                                    "正在小睡中（${TimeUtils.formatDayMinutes(editorState.bedtimeMinutes)} 开始）"
+                                editorState.naps.isEmpty() -> "可复用上次或手动补记"
                                 else -> "共 ${editorState.naps.size} 次 · 累计 ${TimeUtils.formatDuration(napSum)}"
                             },
                             fontSize = 12.sp,
-                            color = if (isNapOngoingThisBaby) MaterialTheme.colorScheme.primary else glass.textSecondary
+                            color = if (napping) MaterialTheme.colorScheme.primary else glass.textSecondary
                         )
                     }
                 }
                 Spacer(Modifier.width(8.dp))
-                FilledTonalButton(
+                if (editorState.selectedDate == today && (napping || editorState.stage == "draft")) FilledTonalButton(
                     onClick = onToggleOngoingNap,
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     Text(
-                        text = if (isNapOngoingThisBaby) "刚睡醒" else "开始小睡",
+                        text = if (napping) "刚睡醒" else "开始小睡",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
@@ -345,7 +362,11 @@ fun RecordScreen(
             }
 
             // 1 秒快捷填充行（2 等宽按钮，零滑动）
-            if (editorState.naps.size < 3) {
+            if (napping) {
+                TextButton(onClick = onCancelOngoingNap) {
+                    Text(if (editorState.selectedDate == today) "撤销小睡计时" else "已跨日，撤销计时后补记")
+                }
+            } else {
                 Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -431,7 +452,7 @@ fun RecordScreen(
         }
 
         // 9. 次日早上起床状态
-        GlassCard {
+        if (!napping && !pendingSleep) GlassCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -448,6 +469,7 @@ fun RecordScreen(
                 timeText = editorState.wakeUpTimeMinutes?.let { TimeUtils.formatOffsetMinutes(it) } ?: "未填写",
                 quickText = "刚起床",
                 onPick = { activeDialog = RecordWheelDialog.WAKE_TIME },
+                showQuick = editorState.selectedDate == today.minusDays(1),
                 onQuickNow = onQuickWakeNow
             )
             Spacer(Modifier.height(10.dp))
@@ -489,7 +511,7 @@ fun RecordScreen(
         }
 
         // 11. 可折叠：夜醒记录
-        GlassCard {
+        if (!napping && !pendingSleep) GlassCard {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -683,6 +705,13 @@ fun RecordScreen(
                 activeDialog = RecordWheelDialog.NONE
             }
         }
+        RecordWheelDialog.LIGHTS_OUT -> {
+            val (h, m) = TimeUtils.offsetMinutesToClock(lights ?: editorState.bedtimeMinutes)
+            WheelTimePickerDialog("熄灯时间 · 开始哄睡", h, m, { activeDialog = RecordWheelDialog.NONE }) { hour, min ->
+                onUpdateLightsOut(TimeUtils.nightClockToOffsetMinutes(hour, min))
+                activeDialog = RecordWheelDialog.NONE
+            }
+        }
         RecordWheelDialog.SLEEP_TIME -> {
             val (h, m) = TimeUtils.offsetMinutesToClock(editorState.sleepTimeMinutes)
             WheelTimePickerDialog("拨码选择 · 实际入睡时间", h, m, { activeDialog = RecordWheelDialog.NONE }) { hour, min ->
@@ -841,8 +870,7 @@ private fun SoothingLiveBanner(
     startMillis: Long,
     whiteNoisePlaying: Boolean,
     onMarkAsleep: () -> Unit,
-    onToggleWhiteNoise: () -> Unit,
-    onDismiss: () -> Unit
+    onToggleWhiteNoise: () -> Unit
 ) {
     var elapsedSec by remember(startMillis) {
         mutableLongStateOf(((System.currentTimeMillis() - startMillis) / 1000L).coerceAtLeast(0L))
@@ -869,16 +897,13 @@ private fun SoothingLiveBanner(
                 Spacer(Modifier.width(10.dp))
                 Column {
                     Text(
-                        text = "正在哄睡中 · 已陪睡 ${mins}分${String.format("%02d", secs)}秒",
+                        text = "熄灯后已哄睡  ${mins}分${String.format("%02d", secs)}秒",
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 14.sp,
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text("宝宝睡着后点下方「刚睡着」自动记录耗时", fontSize = 11.sp, color = glass.textSecondary)
                 }
-            }
-            IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
-                Icon(Icons.Default.Close, contentDescription = "关闭计时", tint = glass.textSecondary, modifier = Modifier.size(16.dp))
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -968,7 +993,7 @@ private fun RecommendationHeroBanner(
                 val rem = (3 - analysis.evaluatedRecords).coerceAtLeast(0)
                 Text(
                     text = if (analysis.totalRecords == 0) {
-                        "点一下「现在上床」即可自动保存并开始计时；满 3 天含起床状态记录后自动推算最佳作息。"
+                        "上床后可以先读绘本。点「现在熄灯」开始哄睡计时，宝宝睡着后点「刚睡着」。"
                     } else {
                         "已记录 ${analysis.totalRecords} 天（常规有效起床状态 ${analysis.evaluatedRecords} 天），再补充 $rem 天即可推算最佳作息。"
                     },
@@ -1061,6 +1086,7 @@ private fun CartoonTimeRow(
     timeText: String,
     quickText: String,
     onPick: () -> Unit,
+    showQuick: Boolean = true,
     onQuickNow: () -> Unit
 ) {
     val glass = LocalGlassColors.current
@@ -1085,7 +1111,7 @@ private fun CartoonTimeRow(
                 )
             }
         }
-        FilledTonalButton(
+        if (showQuick) FilledTonalButton(
             onClick = onQuickNow,
             shape = RoundedCornerShape(12.dp),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)

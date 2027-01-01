@@ -34,7 +34,7 @@ internal fun AdvisorTools(baby: BabyProfile, profile: AiModelProfile?, records: 
     var plan by remember(baby) { mutableStateOf(SleepPlan.read(context, baby)) }
     val today = LocalDate.now()
     val recent = CareLogic.window(records, today.minusDays(1), days).filterNot { it.excludeFromAnalysis }
-    val topics = listOf("入睡耗时" to "哪些日子的入睡时间较长？有哪些值得观察的因素？",
+    val topics = listOf("哄睡耗时" to "哪些日子的入睡时间较长？有哪些值得观察的因素？",
         "夜醒规律" to "夜醒集中在哪些时段？比较夜醒次数和清醒时间。",
         "小睡影响" to "小睡时间与当晚入睡有什么关系？", "晨起状态" to "比较晨起精神状态与前一晚的记录。")
     fun ask(text: String) { question = text; screen = "ask" }
@@ -102,7 +102,7 @@ internal fun AdvisorTools(baby: BabyProfile, profile: AiModelProfile?, records: 
                         var steps by remember { mutableStateOf(SleepPlan.suggested(report).joinToString("\n")) }
                         Hint("每行一项，最多三项。确认适合家庭后再开始。新计划将替换原计划。")
                         OutlinedTextField(steps, { steps = it.take(480) }, minLines = 4, modifier = Modifier.fillMaxWidth())
-                        TextButton({ steps = "睡前一起读一本绘本\n记录上床和入睡时间" }) { Text("使用睡前阅读计划") }
+                        TextButton({ steps = "睡前一起读一本绘本\n记录上床、熄灯和入睡时间" }) { Text("使用睡前阅读计划") }
                         val items = steps.lines().map { it.trim() }.filter { it.isNotEmpty() }
                         Action("从今天开始", items.size in 1..3 && items.all { it.length <= 160 }) {
                             plan = SleepPlan(today, items)
@@ -139,7 +139,7 @@ internal fun AdvisorTools(baby: BabyProfile, profile: AiModelProfile?, records: 
                         Heading("计划前 7 晚  →  计划期间")
                         Hint("有效记录 ${before.size} 晚  →  ${after.size} 晚")
                         listOf<Pair<String,(SleepRecord)->Int?>>("夜间睡眠" to { it.totalNightSleepMinutes },
-                            "入睡耗时" to { it.sleepLatencyMinutes }, "夜醒时长" to { it.awakeMinutes }).forEach { (title, metric) ->
+                            "哄睡耗时" to { it.sleepLatencyMinutes }, "夜醒时长" to { it.awakeMinutes }).forEach { (title, metric) ->
                             GlassCard { Heading(title); Text("${duration(before.meanMinutes(metric))}  →  ${duration(after.meanMinutes(metric))}") }
                         }
                         Hint("打卡 ${current.done.size} / ${current.actions.size * 7} 项。只统计完成的夜晚，变化不代表因果关系。")

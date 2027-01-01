@@ -102,7 +102,7 @@ object SleepAnalyzer {
 
         val avgBed = records.map { it.bedtimeMinutes }.average().roundToInt()
         val avgSleep = records.map { it.sleepTimeMinutes }.average().roundToInt()
-        val avgLatency = records.map { it.sleepLatencyMinutes }.average().roundToInt()
+        val avgLatency = records.meanMinutes { it.sleepLatencyMinutes }
         val nightSleeps = records.mapNotNull { it.totalNightSleepMinutes }
         val avgNightSleep = if (nightSleeps.isNotEmpty()) nightSleeps.average().roundToInt() else null
         val total24hSleeps = records.mapNotNull { it.total24hSleepMinutes }
@@ -114,13 +114,12 @@ object SleepAnalyzer {
         val avgNapAll = records.map { it.totalDaytimeNapMinutes }.average().roundToInt()
         val longNapDays = records.filter { it.totalDaytimeNapMinutes > 90 }
         val shortOrNoNapDays = records.filter { it.totalDaytimeNapMinutes <= 90 }
-        val latLong = if (longNapDays.isNotEmpty()) longNapDays.map { it.sleepLatencyMinutes }.average().roundToInt() else null
-        val latShort = if (shortOrNoNapDays.isNotEmpty()) shortOrNoNapDays.map { it.sleepLatencyMinutes }.average().roundToInt() else null
+        val latLong = longNapDays.meanMinutes { it.sleepLatencyMinutes }
+        val latShort = shortOrNoNapDays.meanMinutes { it.sleepLatencyMinutes }
         val lateNapEndDays = napDays.filter { (it.lastNapEndDayMinutes ?: 0) >= 15 * 60 + 30 }
-        val lateNapWarning = if (lateNapEndDays.isNotEmpty()) {
-            val lateAvgLat = lateNapEndDays.map { it.sleepLatencyMinutes }.average().roundToInt()
-            "有 ${lateNapEndDays.size} 天下午 15:30 之后才结束小睡，这些天晚上平均入睡耗时 ${lateAvgLat} 分钟。"
-        } else null
+        val lateNapWarning = lateNapEndDays.meanMinutes { it.sleepLatencyMinutes }?.let {
+            "有 ${lateNapEndDays.size} 天在 15:30 后结束小睡，其中记录了熄灯时间的夜晚平均哄睡 $it 分钟。"
+        }
 
         val napAnalysis = DaytimeNapAnalysis(
             daysWithNaps = napDays.size,
@@ -223,6 +222,7 @@ object SleepAnalyzer {
         val scored = evaluated.map { rec ->
             val latency = rec.sleepLatencyMinutes
             val latencyAdjust = when {
+                latency == null -> 0.0
                 latency in 10..25 -> 10.0
                 latency > 35 -> -min(20.0, (latency - 35) * 0.6)
                 latency < 5 -> -5.0
@@ -247,10 +247,8 @@ object SleepAnalyzer {
             val goodScored = scored.filter { it.record.wakeUpStatus == WakeUpStatus.REFRESHED }
             val weightSum = goodScored.sumOf { it.weight }
             recommendedSleepRaw = (goodScored.sumOf { it.record.sleepTimeMinutes * it.weight } / weightSum).roundToInt()
-            val idealLatency = (goodScored.sumOf { it.record.sleepLatencyMinutes * it.weight } / weightSum)
-                .roundToInt()
-                .coerceIn(12, 25)
-            recommendedBedRaw = recommendedSleepRaw - idealLatency
+            // 上床建议保留绘本等准备时间。只有熄灯至入睡的间隔参与哄睡评分。
+            recommendedBedRaw = (goodScored.sumOf { it.record.bedtimeMinutes * it.weight } / weightSum).roundToInt()
         } else {
             val topHalf = scored.sortedByDescending { it.weight }.take((scored.size + 1) / 2)
             val weightSum = topHalf.sumOf { it.weight }
@@ -258,8 +256,7 @@ object SleepAnalyzer {
             val shift = if (refreshedRecords.isEmpty()) 20 else 10
             shiftedEarlierForReluctance = true
             recommendedSleepRaw = baseSleep - shift
-            val idealLatency = avgLatency.coerceIn(15, 25)
-            recommendedBedRaw = recommendedSleepRaw - idealLatency
+            recommendedBedRaw = (topHalf.sumOf { it.record.bedtimeMinutes * it.weight } / weightSum).roundToInt() - shift
         }
 
         val recBed = TimeUtils.roundToNearest5Minutes(recommendedBedRaw)
@@ -304,7 +301,7 @@ object SleepAnalyzer {
             }
 
             if (latLong != null && latShort != null && latLong - latShort >= 10) {
-                add("午睡影响观察：白天午睡超过 90 分钟的日子，晚上平均入睡耗时 ${latLong} 分钟（比午睡较短的日子多 ${latLong - latShort} 分钟），可适当控制午睡时长。")
+                add("午睡影响观察：白天午睡超过 90 分钟的日子，晚上平均熄灯后入睡耗时 ${latLong} 分钟（比午睡较短的日子多 ${latLong - latShort} 分钟），可适当控制午睡时长。")
             }
 
             if (lateNapWarning != null) add(lateNapWarning)

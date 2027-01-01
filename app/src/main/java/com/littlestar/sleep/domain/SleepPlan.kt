@@ -29,7 +29,7 @@ data class SleepPlan(val start: LocalDate, val actions: List<String>, val done: 
 
         fun suggested(report: String): List<String> = report.lines().mapNotNull { line ->
             Regex("行动[：:](.+)").find(line)?.groupValues?.get(1)?.trim(' ', '*')?.take(160)
-        }.filter { it.isNotBlank() }.take(3).ifEmpty { listOf("睡前一起读一本绘本", "记录上床和入睡时间", "晨起后记录夜醒情况") }
+        }.filter { it.isNotBlank() }.take(3).ifEmpty { listOf("睡前一起读一本绘本", "记录上床、熄灯和入睡时间", "晨起后记录夜醒情况") }
 
         private fun key(baby: BabyProfile) = "plan_${baby.id}_${baby.createdAt}"
         fun read(context: Context, baby: BabyProfile) = decode(context.getSharedPreferences("sleep_plans", 0).getString(key(baby), null))

@@ -447,13 +447,25 @@ private fun HistoryRecordCard(
         }
 
         Timeline(record)
-        if (record.stage == "draft" || record.stage == "nap") Hint("本晚尚未记录入睡时间")
-        else Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("上床 ${TimeUtils.formatOffsetMinutes(record.bedtimeMinutes)}", fontSize = 14.sp, color = glass.textPrimary)
-            Text("入睡 ${TimeUtils.formatOffsetMinutes(record.sleepTimeMinutes)}", fontSize = 14.sp, color = glass.textPrimary)
-            Text("耗时 ${record.sleepLatencyMinutes}分", fontSize = 13.sp, color = glass.textSecondary)
+        if (record.stage == "nap") Hint("正在小睡 · ${TimeUtils.formatDayMinutes(record.bedtimeMinutes)} 开始")
+        else if (record.stage == "draft") Hint("本晚尚未记录入睡时间")
+        else {
+            val pending = record.stage == "bed" || record.stage == "soothe"
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                listOf("上床" to record.bedtimeMinutes, "熄灯" to record.lightsOutMinutes,
+                    "入睡" to record.sleepTimeMinutes.takeUnless { pending }).forEach { (label, time) ->
+                    Column {
+                        Text(label, fontSize = 12.sp, color = glass.textSecondary)
+                        Text(clock(time), fontSize = 15.sp, color = glass.textPrimary)
+                    }
+                }
+            }
+            Hint(when (record.stage) {
+                "bed" -> "睡前时光 · 尚未开始哄睡"
+                "soothe" -> "正在哄睡"
+                else -> "熄灯后入睡耗时  ${duration(record.sleepLatencyMinutes)}"
+            })
         }
-
         if (record.naps.isNotEmpty()) {
             Spacer(Modifier.height(4.dp))
             Text(
@@ -504,7 +516,7 @@ private fun HistoryRecordCard(
             Text("备注：${record.note}", fontSize = 12.sp, color = glass.textSecondary)
         }
 
-        if (!readOnly && record.wakeUpStatus == WakeUpStatus.PENDING) {
+        if (!readOnly && record.stage == "record" && record.wakeUpStatus == WakeUpStatus.PENDING) {
             Spacer(Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedButton(

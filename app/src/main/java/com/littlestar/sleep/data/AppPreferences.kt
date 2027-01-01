@@ -238,14 +238,7 @@ data class MorningReminderSettings(
     val minute: Int = 0
 )
 
-/** 正在哄睡计时会话 */
-data class SoothingSession(
-    val babyId: Long,
-    val date: String,
-    val startMillis: Long
-)
-
-/** 正在午睡/小睡计时会话 */
+/** 旧版日历计时，仅用于升级时迁移到每日记录。 */
 data class OngoingNapSession(
     val babyId: Long,
     val date: String,
@@ -282,10 +275,6 @@ object AppPreferences {
     // v2.3 Multi-profile AI keys
     private const val KEY_AI_PROFILES_JSON = "ai_profiles_v23_json"
     private const val KEY_ACTIVE_AI_PROFILE_ID = "ai_active_profile_v23_id"
-
-    private const val KEY_SOOTHING_BABY_ID = "soothing_baby_id"
-    private const val KEY_SOOTHING_DATE = "soothing_date"
-    private const val KEY_SOOTHING_START_MS = "soothing_start_ms"
 
     private const val KEY_NAP_BABY_ID = "ongoing_nap_baby_id"
     private const val KEY_NAP_DATE = "ongoing_nap_date"
@@ -424,35 +413,6 @@ object AppPreferences {
         editor.apply()
     }
 
-    fun getSoothingSession(context: Context): SoothingSession? {
-        val p = prefs(context)
-        val startMs = p.getLong(KEY_SOOTHING_START_MS, 0L)
-        if (startMs <= 0L) return null
-        if (System.currentTimeMillis() - startMs > 6 * 3600 * 1000L) {
-            clearSoothingSession(context)
-            return null
-        }
-        val date = p.getString(KEY_SOOTHING_DATE, null) ?: return null
-        val babyId = p.getLong(KEY_SOOTHING_BABY_ID, 1L)
-        return SoothingSession(babyId = babyId, date = date, startMillis = startMs)
-    }
-
-    fun setSoothingSession(context: Context, session: SoothingSession) {
-        prefs(context).edit()
-            .putLong(KEY_SOOTHING_BABY_ID, session.babyId)
-            .putString(KEY_SOOTHING_DATE, session.date)
-            .putLong(KEY_SOOTHING_START_MS, session.startMillis)
-            .apply()
-    }
-
-    fun clearSoothingSession(context: Context) {
-        prefs(context).edit()
-            .remove(KEY_SOOTHING_BABY_ID)
-            .remove(KEY_SOOTHING_DATE)
-            .remove(KEY_SOOTHING_START_MS)
-            .apply()
-    }
-
     fun getOngoingNapSession(context: Context): OngoingNapSession? {
         val p = prefs(context)
         val startMs = p.getLong(KEY_NAP_START_MS, 0L)
@@ -468,15 +428,6 @@ object AppPreferences {
             startDayMinutes = p.getInt(KEY_NAP_START_MIN, 13 * 60),
             startMillis = startMs
         )
-    }
-
-    fun setOngoingNapSession(context: Context, session: OngoingNapSession) {
-        prefs(context).edit()
-            .putLong(KEY_NAP_BABY_ID, session.babyId)
-            .putString(KEY_NAP_DATE, session.date)
-            .putInt(KEY_NAP_START_MIN, session.startDayMinutes)
-            .putLong(KEY_NAP_START_MS, session.startMillis)
-            .apply()
     }
 
     fun clearOngoingNapSession(context: Context) {

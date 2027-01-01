@@ -34,6 +34,7 @@ object FullBackupCodec {
         put("babyId", r.babyId)
         put("date", r.date)
         put("bedtimeMinutes", r.bedtimeMinutes)
+        r.lightsOutMinutes?.let { put("lightsOutMinutes", it) }
         put("sleepTimeMinutes", r.sleepTimeMinutes)
         if (r.wakeUpTimeMinutes != null) put("wakeUpTimeMinutes", r.wakeUpTimeMinutes)
         put("wakeUpStatusCode", r.wakeUpStatusCode)
@@ -50,8 +51,10 @@ object FullBackupCodec {
     fun decodeRecord(r: JSONObject): SleepRecord {
         val date = java.time.LocalDate.parse(r.getString("date")).toString()
         val wakeVal = if (r.isNull("wakeUpTimeMinutes")) null else r.getInt("wakeUpTimeMinutes")
-        val stage = r.optString("stage", "record")
-        require(stage in listOf("record", "draft", "nap", "soothe", "sleep", "awake", "again"))
+        val lights = if (r.isNull("lightsOutMinutes")) null else r.getInt("lightsOutMinutes")
+        val stage = r.optString("stage", "record").let { if (it == "soothe" && lights == null) "bed" else it }
+        require(lights == null || lights in r.getInt("bedtimeMinutes")..r.getInt("sleepTimeMinutes"))
+        require(stage in listOf("record", "draft", "nap", "bed", "soothe", "sleep", "awake", "again"))
         require(r.getInt("bedtimeMinutes") in 0..1439 && r.getInt("sleepTimeMinutes") in 0..1439)
         require(wakeVal == null || wakeVal in 0..2159)
         return SleepRecord(
@@ -68,6 +71,7 @@ object FullBackupCodec {
             note = r.optString("note", ""),
             excludeFromAnalysis = r.optBoolean("excludeFromAnalysis", false),
             updatedAt = r.optLong("updatedAt", System.currentTimeMillis()),
+            lightsOutMinutes = lights,
             stage = stage
         )
     }

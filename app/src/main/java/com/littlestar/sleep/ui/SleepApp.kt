@@ -88,8 +88,6 @@ fun SleepApp(viewModel: SleepViewModel) {
     val lastKnownNap by viewModel.lastKnownNap.collectAsStateWithLifecycle()
     val editorState by viewModel.editorState.collectAsStateWithLifecycle()
     val lastAutoSaveLabel by viewModel.lastAutoSaveLabel.collectAsStateWithLifecycle()
-    val soothingSession by viewModel.soothingSession.collectAsStateWithLifecycle()
-    val ongoingNapSession by viewModel.ongoingNapSession.collectAsStateWithLifecycle()
     val chartRange by viewModel.chartRange.collectAsStateWithLifecycle()
     val chartPageOffset by viewModel.chartPageOffset.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
@@ -385,8 +383,6 @@ fun SleepApp(viewModel: SleepViewModel) {
                         activeBaby = activeBaby,
                         editorState = editorState,
                         lastAutoSaveLabel = lastAutoSaveLabel,
-                        soothingSession = soothingSession,
-                        ongoingNapSession = ongoingNapSession,
                         lastKnownNap = lastKnownNap,
                         analysis = analysis,
                         pendingRecentRecord = pendingRecentRecord,
@@ -394,9 +390,9 @@ fun SleepApp(viewModel: SleepViewModel) {
                         ritualSteps = ritualSteps,
                         whiteNoiseState = whiteNoiseState,
                         onSelectDate = viewModel::selectDate,
-                        onQuickBedtimeNow = viewModel::quickCheckInBedtimeNow,
-                        onQuickSleepNow = viewModel::quickCheckInSleepNow,
-                        onDismissSoothing = viewModel::dismissSoothingSession,
+                        onNightCheckIn = viewModel::checkInNightNow,
+                        onUndoNight = viewModel::undoEditorNight,
+                        onUpdateLightsOut = viewModel::updateLightsOut,
                         onQuickWakeNow = viewModel::quickCheckInWakeUpNow,
                         onUpdateBedtime = viewModel::updateBedtime,
                         onUpdateSleepTime = viewModel::updateSleepTime,
@@ -404,6 +400,7 @@ fun SleepApp(viewModel: SleepViewModel) {
                         onUpdateWakeUpStatus = viewModel::updateWakeUpStatus,
                         onToggleExcludeSpecial = viewModel::toggleExcludeFromAnalysis,
                         onToggleOngoingNap = viewModel::toggleOngoingNapNow,
+                        onCancelOngoingNap = viewModel::cancelOngoingNap,
                         onAddNap = viewModel::addNap,
                         onRemoveNap = viewModel::removeNap,
                         onAddNightWaking = viewModel::addNightWaking,

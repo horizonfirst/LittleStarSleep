@@ -43,7 +43,7 @@ class MorningStatusActionReceiver : BroadcastReceiver() {
                 val updated = if (existing != null) {
                     val end = existing.wakeUpTimeMinutes ?: nowMorning
                     val lastWake = existing.nightWakings.lastOrNull()
-                    if (existing.stage in listOf("soothe", "nap") ||
+                    if (existing.stage in listOf("bed", "soothe", "nap") ||
                         (existing.stage == "awake" && (lastWake == null || lastWake.timeOffsetMinutes > end)))
                         return@launch warn("请在小星眠中核对本次计时")
                     val finished = if (existing.stage == "awake")

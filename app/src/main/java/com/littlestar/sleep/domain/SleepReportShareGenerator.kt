@@ -202,7 +202,7 @@ object SleepReportShareGenerator {
         val stats = listOf(
             "平均上床" to (analysis.avgBedtimeMinutes?.let { TimeUtils.formatOffsetMinutes(it) } ?: "--"),
             "平均入睡" to (analysis.avgSleepTimeMinutes?.let { TimeUtils.formatOffsetMinutes(it) } ?: "--"),
-            "入睡耗时" to (analysis.avgLatencyMinutes?.let { "${it}分" } ?: "--"),
+            "哄睡耗时" to (analysis.avgLatencyMinutes?.let { "${it}分" } ?: "--"),
             "自然醒率" to (analysis.refreshedRatePercent?.let { "$it%" } ?: "--")
         )
         val statValPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -274,7 +274,7 @@ object SleepReportShareGenerator {
     ) {
         val today = LocalDate.now().minusDays(1)
         val dates = (0 until 7).map { today.minusDays((6 - it).toLong()) }
-        val map = records.associateBy { it.date }
+        val map = records.filter { it.stage == "record" }.associateBy { it.date }
         val slots = dates.map { d -> d to map[TimeUtils.formatDate(d)] }
         val valid = slots.mapNotNull { it.second }
 

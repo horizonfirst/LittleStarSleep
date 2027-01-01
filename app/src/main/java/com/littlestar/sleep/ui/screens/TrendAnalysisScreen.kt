@@ -238,8 +238,8 @@ fun TrendAnalysisScreen(
                     MiniStatCard("小睡日均时长", nap.avgNapMinutesOnNapDays?.let { TimeUtils.formatDuration(it) } ?: "--", Modifier.weight(1f))
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MiniStatCard("长午睡(>90分)耗时", nap.avgLatencyWithLongNap?.let { "${it} 分钟" } ?: "--", Modifier.weight(1f))
-                    MiniStatCard("短/无午睡耗时", nap.avgLatencyWithShortNap?.let { "${it} 分钟" } ?: "--", Modifier.weight(1f))
+                    MiniStatCard("长午睡后哄睡", nap.avgLatencyWithLongNap?.let { "${it} 分钟" } ?: "--", Modifier.weight(1f))
+                    MiniStatCard("短/无午睡后哄睡", nap.avgLatencyWithShortNap?.let { "${it} 分钟" } ?: "--", Modifier.weight(1f))
                 }
             }
             if (nap.lateNapEndWarning != null) {
@@ -353,7 +353,7 @@ fun TrendAnalysisScreen(
                         MiniStatCard("平均入睡", TimeUtils.formatOffsetMinutes(analysis.avgSleepTimeMinutes), Modifier.weight(1f))
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MiniStatCard("平均入睡耗时", "${analysis.avgLatencyMinutes ?: 0} 分钟", Modifier.weight(1f))
+                        MiniStatCard("平均哄睡耗时", duration(analysis.avgLatencyMinutes), Modifier.weight(1f))
                         MiniStatCard("自然醒比例", analysis.refreshedRatePercent?.let { "$it%" } ?: "--", Modifier.weight(1f), StatusRefreshed)
                     }
                 }

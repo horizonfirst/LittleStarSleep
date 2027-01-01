@@ -1671,7 +1671,7 @@ private fun WidgetsSubPage(onMessage: (String) -> Unit) {
         androidx.compose.foundation.Image(
             androidx.compose.ui.res.painterResource(if (mini) R.drawable.widget_preview_mini else R.drawable.widget_preview_large),
             "桌面小组件预览", Modifier.fillMaxWidth().height(146.dp))
-        Hint("在桌面直接记录上床和入睡时间。")
+        Hint("在桌面依次记录上床、熄灯和入睡时间。")
         Spacer(Modifier.height(12.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(

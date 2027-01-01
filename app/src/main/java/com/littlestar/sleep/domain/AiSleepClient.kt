@@ -237,13 +237,14 @@ object AiSleepClient {
             analysis.recommendedBedtimeMinutes?.let {
                 appendLine("本地推算最佳上床：${TimeUtils.formatOffsetMinutes(it)}，最佳入睡：${TimeUtils.formatOffsetMinutes(analysis.recommendedSleepTimeMinutes ?: it)}")
             }
-            analysis.avgLatencyMinutes?.let { appendLine("平均入睡耗时：${it}分钟") }
+            analysis.avgLatencyMinutes?.let { appendLine("平均熄灯后入睡耗时：${it}分钟") }
             analysis.refreshedRatePercent?.let { appendLine("自然醒比例：${it}%") }
             analysis.weekdayWeekend.socialJetlagMinutes?.let {
                 appendLine("周末相对工作日入睡偏移：${it}分钟")
             }
             appendLine()
-            appendLine("每日明细（日期 | 上床 | 入睡 | 耗时 | 白天小睡 | 次日起床及状态 | 夜醒 | 睡前标签 | 特殊日 | 备注）：")
+            appendLine("哄睡耗时从熄灯算到入睡。上床后读绘本等活动不计入哄睡，未记录熄灯时不推算耗时。")
+            appendLine("每日明细（日期 | 上床 | 熄灯 | 入睡 | 哄睡耗时 | 白天小睡 | 次日起床及状态 | 夜醒 | 睡前标签 | 特殊日 | 备注）：")
             recentRecords.forEach { r ->
                 val napsStr = if (r.naps.isEmpty()) "无小睡" else "${r.napsSerialized}(共${r.totalDaytimeNapMinutes}分)"
                 val wakeStr = r.wakeUpTimeMinutes?.let { TimeUtils.formatOffsetMinutes(it) } ?: "未填"
@@ -253,7 +254,8 @@ object AiSleepClient {
                 val noteStr = if (includeNotes) r.note.ifBlank { "无" } else "未共享"
                 appendLine(
                     "${r.date} | ${TimeUtils.formatOffsetMinutes(r.bedtimeMinutes)} | " +
-                        "${TimeUtils.formatOffsetMinutes(r.sleepTimeMinutes)} | ${r.sleepLatencyMinutes}分 | " +
+                        "${r.lightsOutMinutes?.let(TimeUtils::formatOffsetMinutes) ?: "未记录"} | " +
+                        "${TimeUtils.formatOffsetMinutes(r.sleepTimeMinutes)} | ${r.sleepLatencyMinutes?.let { "${it}分" } ?: "未知"} | " +
                         "$napsStr | $wakeStr(${r.wakeUpStatus.label}) | 夜醒:$wakingStr | 标签:$tagsStr | 特殊日:$specialStr | 备注:$noteStr"
                 )
             }

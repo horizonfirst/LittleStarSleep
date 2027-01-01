@@ -32,10 +32,24 @@ class MorningStatusActionReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val dao = SleepDatabase.getInstance(appContext).sleepDao()
+                val baby = dao.getBabyById(babyId) ?: return@launch
+                fun warn(text: String) {
+                    Handler(Looper.getMainLooper()).post { Toast.makeText(appContext, text, Toast.LENGTH_SHORT).show() }
+                }
+                if (com.littlestar.sleep.domain.FamilySync(appContext, this).readOnly(baby))
+                    return@launch warn("家庭共享 · 仅可查看")
                 val existing = dao.getRecord(babyId, dateStr)
                 val nowMorning = TimeUtils.currentMorningOffsetMinutes()
                 val updated = if (existing != null) {
-                    existing.copy(
+                    val end = existing.wakeUpTimeMinutes ?: nowMorning
+                    val lastWake = existing.nightWakings.lastOrNull()
+                    if (existing.stage in listOf("soothe", "nap") ||
+                        (existing.stage == "awake" && (lastWake == null || lastWake.timeOffsetMinutes > end)))
+                        return@launch warn("请在小星眠中核对本次计时")
+                    val finished = if (existing.stage == "awake")
+                        com.littlestar.sleep.domain.CareLogic.endWaking(existing, end, "") else existing
+                    finished.copy(
+                        stage = if (existing.stage == "draft") "draft" else "record",
                         wakeUpStatusCode = status.code,
                         wakeUpTimeMinutes = existing.wakeUpTimeMinutes ?: nowMorning,
                         updatedAt = System.currentTimeMillis()
@@ -43,6 +57,7 @@ class MorningStatusActionReceiver : BroadcastReceiver() {
                 } else {
                     SleepRecord(
                         babyId = babyId,
+                        stage = "draft",
                         date = dateStr,
                         bedtimeMinutes = TimeUtils.nightClockToOffsetMinutes(21, 0),
                         sleepTimeMinutes = TimeUtils.nightClockToOffsetMinutes(21, 15),
@@ -50,7 +65,8 @@ class MorningStatusActionReceiver : BroadcastReceiver() {
                         wakeUpStatusCode = status.code
                     )
                 }
-                dao.upsertRecord(updated)
+                if (!dao.replaceIfUnchanged(babyId, dateStr, existing, updated))
+                    return@launch warn("记录刚刚更新，请核对后重试")
                 NotificationHelper.cancelMorningNotification(appContext)
                 SleepWidgetProvider.refreshAllWidgetsNow(appContext)
 

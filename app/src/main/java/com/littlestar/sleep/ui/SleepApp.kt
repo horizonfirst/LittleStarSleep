@@ -459,6 +459,7 @@ fun SleepApp(viewModel: SleepViewModel) {
                     )
                     3 -> HistoryScreen(
                         babyName = activeBaby?.name ?: "宝宝",
+                        readOnly = readOnly,
                         records = allRecords,
                         onEditRecord = ::editDate,
                         onQuickUpdateStatus = viewModel::quickUpdateMorningStatus,

@@ -649,6 +649,7 @@ class SleepViewModel(
 
     fun deleteRecord(record: SleepRecord) {
         if (locked()) return postMessage("该家庭成员仅可查看")
+        if (activeBaby.value?.id != record.babyId) return
         viewModelScope.launch {
             if (!database.sleepDao().replaceIfUnchanged(record.babyId, record.date, record, null))
                 return@launch postMessage("记录刚刚更新，请核对后再删除")

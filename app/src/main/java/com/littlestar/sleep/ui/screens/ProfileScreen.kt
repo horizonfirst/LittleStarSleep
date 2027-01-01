@@ -620,7 +620,7 @@ private fun ProfileMainContent(
         ProfileMenuRow(
             icon = R.drawable.q_database,
             title = "数据备份与恢复",
-            subtitle = "JSON 全量无损换机迁移 · Excel CSV 表格",
+            subtitle = "JSON 备份与导入 · Excel CSV 表格",
             statusText = "JSON / CSV",
             onClick = { onNavigateSubPage(ProfileSubPage.BACKUP) }
         )
@@ -1736,7 +1736,7 @@ private fun BackupSubPage(
         Text("完整备份与换机迁移（JSON 格式）", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "打包全部宝宝档案、所有睡眠记录、AI 历史报告、睡前仪式与提醒设置；重装新版 APK 或换新手机一键无损恢复。\n安全保护：导出的 JSON 文件不包含头像照片和 AI API Key。",
+            text = "备份宝宝档案、睡眠记录、AI 报告、改善计划、睡前仪式与提醒设置。请妥善保管文件，导入前核对同编号档案。\n不包含头像照片、AI API Key 和家庭连接凭据。",
             fontSize = 12.sp,
             color = glass.textSecondary,
             lineHeight = 18.sp
@@ -1830,9 +1830,10 @@ private fun AboutLegalSubPage() {
         Text("一、隐私与本地数据声明", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = glass.textPrimary)
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "1. 本软件默认完全离线运行，所有宝宝档案、每日睡眠记录、AI 历史报告及各模型 API Key 均仅保存在您本机设备中，软件开发者不架设云端服务器，不收集、不上传、不共享您的任何个人及儿童数据。\n" +
-                "2. 仅当您主动点击「拉取可用模型」「测试连通性」或「生成 AI 报告」时，应用才会向您自行配置的第三方模型接口发起网络请求，相关数据处理遵循对应服务商隐私条款。\n" +
-                "3. 导出的 JSON 完整备份文件默认自动剔除您的所有 AI API Key，防止密钥随备份文件外泄。",
+            text = "1. 日常记录保存在本机。启用家庭共享后，获邀设备可以接收宝宝昵称、睡眠记录、作息标签与备注。允许记录的成员还可以修改或删除记录。移除成员不会清除已收到的副本。\n" +
+                "2. 家庭同步通过 Wi-Fi 或已连接的私有网络直连家长手机。共享档案在前台自动同步，可在家庭成员页关闭共享或断开连接。\n" +
+                "3. 拉取模型、测试连接及确认发送报告时，应用访问您配置的第三方模型服务。发送前请核对预览内容和服务商隐私条款。\n" +
+                "4. 导出备份不包含头像照片、模型密钥和家庭连接凭据。备份包含家庭记录与报告，请勿公开分享。",
             fontSize = 12.sp,
             lineHeight = 19.sp,
             color = glass.textSecondary

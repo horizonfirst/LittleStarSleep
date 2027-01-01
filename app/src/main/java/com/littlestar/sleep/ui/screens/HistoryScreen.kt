@@ -68,6 +68,7 @@ import java.time.YearMonth
 @Composable
 fun HistoryScreen(
     babyName: String,
+    readOnly: Boolean,
     records: List<SleepRecord>,
     onEditRecord: (LocalDate) -> Unit,
     onQuickUpdateStatus: (SleepRecord, WakeUpStatus) -> Unit,
@@ -81,7 +82,7 @@ fun HistoryScreen(
     var displayMonth by remember { mutableStateOf(YearMonth.now()) }
     var selectedCalDate by remember { mutableStateOf(LocalDate.now()) }
     var showClearDialog by remember { mutableStateOf(false) }
-    var removing by remember { mutableStateOf<SleepRecord?>(null) }
+    var removing by remember(babyName, readOnly) { mutableStateOf<SleepRecord?>(null) }
 
     val recordByDate = remember(records) { records.associateBy { it.date } }
 
@@ -129,6 +130,7 @@ fun HistoryScreen(
                     }
                     OutlinedButton(
                         onClick = onImportCsv,
+                        enabled = !readOnly,
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp)
@@ -138,7 +140,7 @@ fun HistoryScreen(
                         Text("导入 CSV", fontSize = 12.sp, maxLines = 1)
                     }
                 }
-                if (records.isNotEmpty()) {
+                if (!readOnly && records.isNotEmpty()) {
                     TextButton(
                         onClick = { showClearDialog = true },
                         modifier = Modifier.align(Alignment.End)
@@ -168,6 +170,7 @@ fun HistoryScreen(
                 val selRecord = recordByDate[selKey]
                 if (selRecord != null) {
                     HistoryRecordCard(
+                            readOnly = readOnly,
                         record = selRecord,
                         onEdit = { onEditRecord(selectedCalDate) },
                         onQuickUpdateStatus = { status -> onQuickUpdateStatus(selRecord, status) },
@@ -182,9 +185,9 @@ fun HistoryScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(TimeUtils.formatChineseDate(selectedCalDate), fontWeight = FontWeight.Bold, color = glass.textPrimary)
-                                Text("当天暂无睡眠记录，可点右侧直接补录", fontSize = 12.sp, color = glass.textSecondary)
+                                Text("当天暂无睡眠记录", fontSize = 12.sp, color = glass.textSecondary)
                             }
-                            if (!selectedCalDate.isAfter(LocalDate.now())) {
+                            if (!readOnly && !selectedCalDate.isAfter(LocalDate.now())) {
                                 FilledTonalButton(
                                     onClick = { onEditRecord(selectedCalDate) },
                                     shape = RoundedCornerShape(12.dp)
@@ -209,6 +212,7 @@ fun HistoryScreen(
             } else {
                 items(records, key = { "${it.babyId}_${it.date}" }) { record ->
                     HistoryRecordCard(
+                            readOnly = readOnly,
                         record = record,
                         onEdit = { onEditRecord(TimeUtils.parseDate(record.date)) },
                         onQuickUpdateStatus = { status -> onQuickUpdateStatus(record, status) },
@@ -222,7 +226,7 @@ fun HistoryScreen(
     }
 
     removing?.let { selected ->
-        Confirm("删除这条记录？", "${selected.date} 的夜睡、小睡和夜醒记录都会删除。", { removing = null }) {
+        Confirm("删除这条记录？", "${selected.date} 的夜睡、小睡和夜醒记录都会删除。若已开启家庭共享，删除也会同步到其他设备。", { removing = null }) {
             onDeleteRecord(selected)
             removing = null
         }
@@ -231,7 +235,7 @@ fun HistoryScreen(
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
             title = { Text("确认清空「$babyName」的所有记录？") },
-            text = { Text("此操作会删除该宝宝本地所有睡眠记录且无法恢复，建议清空前先导出备份。") },
+            text = { Text("此操作会删除该宝宝所有睡眠记录。若已开启家庭共享，其他设备也会同步删除。请先导出备份。") },
             confirmButton = {
                 TextButton(onClick = {
                     onClearAllData()
@@ -399,6 +403,7 @@ private fun CalendarLegendDot(color: Color, label: String) {
 @Composable
 private fun HistoryRecordCard(
     record: SleepRecord,
+    readOnly: Boolean,
     onEdit: () -> Unit,
     onQuickUpdateStatus: (WakeUpStatus) -> Unit,
     onDelete: () -> Unit
@@ -431,7 +436,7 @@ private fun HistoryRecordCard(
                     }
                 }
             }
-            Row {
+            if (!readOnly) Row {
                 IconButton(onClick = onEdit) {
                     Sticker(R.drawable.q_edit, 24.dp, "编辑")
                 }
@@ -499,7 +504,7 @@ private fun HistoryRecordCard(
             Text("备注：${record.note}", fontSize = 12.sp, color = glass.textSecondary)
         }
 
-        if (record.wakeUpStatus == WakeUpStatus.PENDING) {
+        if (!readOnly && record.wakeUpStatus == WakeUpStatus.PENDING) {
             Spacer(Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedButton(

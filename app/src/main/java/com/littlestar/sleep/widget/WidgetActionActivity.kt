@@ -39,7 +39,9 @@ class WidgetActionActivity : Activity() {
                 val nowText = TimeUtils.formatOffsetMinutes(nowOffset)
                 val existing = dao.getRecord(babyId, dateKey)
 
-                val msg = if (existing?.wakeUpTimeMinutes != null || existing?.stage in listOf("awake", "sleep", "again")) {
+                val msg = if (baby != null && com.littlestar.sleep.domain.FamilySync(appContext, this).readOnly(baby)) {
+                    "家庭共享 · 仅可查看"
+                } else if (existing?.wakeUpTimeMinutes != null || existing?.stage in listOf("nap", "awake", "sleep", "again")) {
                     "已有睡眠记录，请在小星眠中查看"
                 } else if (actionType == ACTION_BEDTIME) {
                     val updated = if (existing != null) {
@@ -59,7 +61,8 @@ class WidgetActionActivity : Activity() {
                             wakeUpStatusCode = WakeUpStatus.PENDING.code
                         )
                     }
-                    dao.upsertRecord(updated)
+                    if (!dao.replaceIfUnchanged(babyId, dateKey, existing, updated)) "记录已更改，请重新核对"
+                    else
                     "小星眠（$babyName）：已记录上床时间 $nowText"
                 } else {
                     val updated = if (existing != null) {
@@ -80,9 +83,10 @@ class WidgetActionActivity : Activity() {
                             wakeUpStatusCode = WakeUpStatus.PENDING.code
                         )
                     }
-                    dao.upsertRecord(updated)
+                    val saved = dao.replaceIfUnchanged(babyId, dateKey, existing, updated)
                     val latency = updated.sleepLatencyMinutes
-                    if (latency > 0) {
+                    if (!saved) "记录已更改，请重新核对"
+                    else if (latency > 0) {
                         "小星眠（$babyName）：已记录入睡 $nowText（耗时${latency}分钟）"
                     } else {
                         "小星眠（$babyName）：已记录入睡时间 $nowText"

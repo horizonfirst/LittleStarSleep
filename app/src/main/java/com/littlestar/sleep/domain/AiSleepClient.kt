@@ -209,7 +209,7 @@ object AiSleepClient {
     )
 
     fun preview(profile: AiModelProfile, baby: BabyProfile, recentRecords: List<SleepRecord>,
-                rangeDays: Int, question: String): Preview {
+                rangeDays: Int, question: String, includeTags: Boolean = false, includeNotes: Boolean = false): Preview {
         val analysis = SleepAnalyzer.analyze(recentRecords, baby.ageInMonths())
         val ageText = baby.formatAgeLabel()
         val benchmark = SleepBenchmark.forAgeMonths(baby.ageInMonths())
@@ -248,9 +248,9 @@ object AiSleepClient {
                 val napsStr = if (r.naps.isEmpty()) "无小睡" else "${r.napsSerialized}(共${r.totalDaytimeNapMinutes}分)"
                 val wakeStr = r.wakeUpTimeMinutes?.let { TimeUtils.formatOffsetMinutes(it) } ?: "未填"
                 val wakingStr = if (r.nightWakings.isEmpty()) "无" else "${r.nightWakings.size}次(${r.nightWakingsSerialized})"
-                val tagsStr = r.bedtimeTags.ifBlank { "无" }
+                val tagsStr = if (includeTags) r.bedtimeTags.ifBlank { "无" } else "未共享"
                 val specialStr = if (r.excludeFromAnalysis) "是" else "否"
-                val noteStr = r.note.ifBlank { "无" }
+                val noteStr = if (includeNotes) r.note.ifBlank { "无" } else "未共享"
                 appendLine(
                     "${r.date} | ${TimeUtils.formatOffsetMinutes(r.bedtimeMinutes)} | " +
                         "${TimeUtils.formatOffsetMinutes(r.sleepTimeMinutes)} | ${r.sleepLatencyMinutes}分 | " +

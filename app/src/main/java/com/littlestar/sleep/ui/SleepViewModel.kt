@@ -599,7 +599,8 @@ class SleepViewModel(
     fun removeNightWaking(index: Int) {
         val current = _editorState.value
         if (index in current.nightWakings.indices) {
-            _editorState.value = current.copy(nightWakings = current.nightWakings.filterIndexed { i, _ -> i != index })
+            val stage = if (current.stage in listOf("awake", "again") && index == current.nightWakings.lastIndex) "sleep" else current.stage
+            _editorState.value = current.copy(stage = stage, nightWakings = current.nightWakings.filterIndexed { i, _ -> i != index })
             persistEditorNow()
         }
     }
@@ -635,7 +636,9 @@ class SleepViewModel(
     fun quickUpdateMorningStatus(record: SleepRecord, status: WakeUpStatus) {
         if (locked()) return postMessage("该家庭成员仅可查看")
         viewModelScope.launch {
-            repository.saveRecord(record.copy(wakeUpStatusCode = status.code, updatedAt = System.currentTimeMillis()))
+            val next = record.copy(wakeUpStatusCode = status.code, updatedAt = System.currentTimeMillis())
+            if (!database.sleepDao().replaceIfUnchanged(record.babyId, record.date, record, next))
+                return@launch postMessage("记录刚刚更新，请核对后重试")
             if (TimeUtils.formatDate(_editorState.value.selectedDate) == record.date) {
                 _editorState.value = _editorState.value.copy(wakeUpStatus = status)
             }
@@ -647,7 +650,8 @@ class SleepViewModel(
     fun deleteRecord(record: SleepRecord) {
         if (locked()) return postMessage("该家庭成员仅可查看")
         viewModelScope.launch {
-            repository.deleteRecord(record)
+            if (!database.sleepDao().replaceIfUnchanged(record.babyId, record.date, record, null))
+                return@launch postMessage("记录刚刚更新，请核对后再删除")
             if (TimeUtils.formatDate(_editorState.value.selectedDate) == record.date) {
                 selectDate(_editorState.value.selectedDate)
             }

@@ -377,7 +377,7 @@ fun SleepApp(viewModel: SleepViewModel) {
                     0 -> if (!editing) {
                         activeBaby?.let { child ->
                             androidx.compose.runtime.key(child.id, readOnly) {
-                                TodayScreen(viewModel, child, allRecords, analysis, ::editDate,
+                                TodayScreen(viewModel, child, allRecords, readOnly, analysis, ::editDate,
                                     { currentTab = 1 }, { currentTab = 3 })
                             }
                         }

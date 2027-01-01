@@ -24,7 +24,7 @@ import kotlinx.coroutines.delay
 
 @Composable
 internal fun TodayScreen(vm: SleepViewModel, baby: BabyProfile, records: List<SleepRecord>,
-    analysis: OptimalSleepAnalysis, edit: (LocalDate) -> Unit, trends: () -> Unit, history: () -> Unit) {
+    readOnly: Boolean, analysis: OptimalSleepAnalysis, edit: (LocalDate) -> Unit, trends: () -> Unit, history: () -> Unit) {
     var now by remember { mutableStateOf(java.time.LocalDateTime.now()) }
     LaunchedEffect(Unit) { while (true) { now = java.time.LocalDateTime.now(); delay(1000) } }
     val today = now.toLocalDate()
@@ -41,7 +41,6 @@ internal fun TodayScreen(vm: SleepViewModel, baby: BabyProfile, records: List<Sl
     var page by remember { mutableStateOf("") }
     var reason by remember { mutableStateOf("待补充") }
     var note by remember { mutableStateOf("") }
-    val readOnly = vm.family.readOnly(baby)
     fun save(next: SleepRecord, after: String = "") {
         vm.saveCare(stored, next) { page = after }
     }
@@ -81,7 +80,7 @@ internal fun TodayScreen(vm: SleepViewModel, baby: BabyProfile, records: List<Sl
                         }
                     }
                     val valid = end > row.sleepTimeMinutes && end >= (row.nightWakings.lastOrNull()?.timeOffsetMinutes ?: 0)
-                    val next = if (row.stage == "awake" && valid) CareLogic.endWaking(row, end, reason) else row
+                    val next = if (row.stage == "awake" && row.nightWakings.isNotEmpty() && valid) CareLogic.endWaking(row, end, reason) else row
                     val done = next.copy(stage = "record", wakeUpStatusCode = status.code, wakeUpTimeMinutes = end)
                     if (valid) Hint("夜睡 ${duration(done.totalNightSleepMinutes)} · 已扣除夜醒 ${done.awakeMinutes} 分钟")
                     Action("确认起床，保存记录", valid && date < today && !readOnly) { save(done) }
@@ -232,8 +231,9 @@ internal fun TodayScreen(vm: SleepViewModel, baby: BabyProfile, records: List<Sl
             if (readOnly) Text("家庭共享 · 仅查看", color = Color.White)
             else Button(onClick = {
                 when (stage) {
-                    "nap" -> submitNap(row.bedtimeMinutes, minute)
-                    "soothe" -> save(row.copy(stage = "sleep", sleepTimeMinutes = stamp.coerceIn(row.bedtimeMinutes,1439)))
+                    "nap" -> if (date != today) vm.postMessage("小睡已跨日，请撤销后按日期补记") else submitNap(row.bedtimeMinutes, minute)
+                    "soothe" -> if (stamp in row.bedtimeMinutes..1439) save(row.copy(stage = "sleep", sleepTimeMinutes = stamp))
+                    else vm.postMessage("计时已跨天，请编辑入睡时间")
                     "awake" -> if (row.nightWakings.isNotEmpty() && stamp >= row.nightWakings.last().timeOffsetMinutes)
                         save(CareLogic.endWaking(row, stamp, reason))
                     "sleep","again" -> {
@@ -257,7 +257,7 @@ internal fun TodayScreen(vm: SleepViewModel, baby: BabyProfile, records: List<Sl
                 when (stage) {
                     "nap","soothe" -> save(row.copy(stage = "draft", bedtimeMinutes = 525, sleepTimeMinutes = 545))
                     "awake" -> save(row.copy(stage = "sleep", nightWakingsSerialized = SleepExtrasCodec.encodeNightWakings(row.nightWakings.dropLast(1))))
-                    "again" -> save(row.copy(stage = "awake", nightWakingsSerialized = SleepExtrasCodec.encodeNightWakings(
+                    "again" -> if (row.nightWakings.isEmpty()) save(row.copy(stage = "sleep")) else save(row.copy(stage = "awake", nightWakingsSerialized = SleepExtrasCodec.encodeNightWakings(
                         row.nightWakings.dropLast(1) + row.nightWakings.last().copy(durationMinutes = 0))))
                     else -> save(row.copy(stage = "soothe", sleepTimeMinutes = row.bedtimeMinutes))
                 }
@@ -282,7 +282,10 @@ internal fun TodayScreen(vm: SleepViewModel, baby: BabyProfile, records: List<Sl
             }
         }
         GlassCard(onClick = trends) {
-            Heading("睡眠小结                              ›")
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Heading("睡眠小结")
+                Text("›", fontSize = 20.sp)
+            }
             val sleep = previous?.totalNightSleepMinutes
             val nap = day?.totalDaytimeNapMinutes ?: 0
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {

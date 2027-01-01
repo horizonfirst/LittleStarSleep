@@ -89,8 +89,7 @@ internal fun AdvisorTools(baby: BabyProfile, profile: AiModelProfile?, records: 
                     }
                     "preview" -> if (profile != null) {
                         val preview = remember(profile, baby, recent, tags, notes, question, days) {
-                            AiSleepClient.preview(profile, baby, recent.map { it.copy(note = if (notes) it.note else "",
-                                bedtimeTags = if (tags) it.bedtimeTags else "") }, days, question)
+                            AiSleepClient.preview(profile, baby, recent, days, question, includeTags = tags, includeNotes = notes)
                         }
                         Heading("${profile.name} · ${profile.modelName}")
                         Hint(profile.displayHost())

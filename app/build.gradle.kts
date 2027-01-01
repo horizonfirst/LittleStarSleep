@@ -13,8 +13,8 @@ android {
         applicationId = "com.littlestar.sleep"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "2.4.0"
+        versionCode = 10
+        versionName = "3.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

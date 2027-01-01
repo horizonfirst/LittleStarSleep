@@ -73,8 +73,8 @@ class SleepWidgetProvider : AppWidgetProvider() {
             }
 
             val statusText = when {
-                todayRecord == null -> "今晚尚未打卡，点下方按钮一键记录"
-                todayRecord.sleepTimeMinutes == todayRecord.bedtimeMinutes ->
+                todayRecord == null || todayRecord.stage in listOf("draft","nap") -> "今晚尚未打卡，点下方按钮一键记录"
+                todayRecord.stage == "soothe" ->
                     "今晚 ${TimeUtils.formatOffsetMinutes(todayRecord.bedtimeMinutes)} 已上床 · 睡着后点「刚睡着」"
                 else ->
                     "今晚 ${TimeUtils.formatOffsetMinutes(todayRecord.bedtimeMinutes)} 上床 · " +
@@ -82,10 +82,10 @@ class SleepWidgetProvider : AppWidgetProvider() {
             }
 
             val miniSubText = when {
-                todayRecord == null -> analysis.recommendedBedtimeMinutes?.let {
+                todayRecord == null || todayRecord.stage in listOf("draft","nap") -> analysis.recommendedBedtimeMinutes?.let {
                     "建议${TimeUtils.formatOffsetMinutes(it)}上床"
                 } ?: "今晚未打卡"
-                todayRecord.sleepTimeMinutes == todayRecord.bedtimeMinutes ->
+                todayRecord.stage == "soothe" ->
                     "${TimeUtils.formatOffsetMinutes(todayRecord.bedtimeMinutes)} 已上床"
                 else ->
                     "${TimeUtils.formatOffsetMinutes(todayRecord.sleepTimeMinutes)} 已入睡"

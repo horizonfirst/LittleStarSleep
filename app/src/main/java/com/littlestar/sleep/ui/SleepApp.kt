@@ -46,6 +46,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.activity.compose.BackHandler
+import com.littlestar.sleep.ui.screens.TodayScreen
+import kotlinx.coroutines.delay
 import com.littlestar.sleep.domain.SleepReportShareGenerator
 import com.littlestar.sleep.domain.TimeUtils
 import com.littlestar.sleep.ui.components.BabyAvatarBadge
@@ -72,8 +79,10 @@ private data class NavTabSpec(
 fun SleepApp(viewModel: SleepViewModel) {
     val allBabies by viewModel.allBabies.collectAsStateWithLifecycle()
     val activeBaby by viewModel.activeBaby.collectAsStateWithLifecycle()
-    val allRecords by viewModel.allRecords.collectAsStateWithLifecycle()
-    val aiReports by viewModel.aiReports.collectAsStateWithLifecycle()
+    val rawRecords by viewModel.allRecords.collectAsStateWithLifecycle()
+    val rawReports by viewModel.aiReports.collectAsStateWithLifecycle()
+    val allRecords = rawRecords.filter { it.babyId == activeBaby?.id }
+    val aiReports = rawReports.filter { it.babyId == activeBaby?.id }
     val analysis by viewModel.analysis.collectAsStateWithLifecycle()
     val pendingRecentRecord by viewModel.pendingRecentRecord.collectAsStateWithLifecycle()
     val lastKnownNap by viewModel.lastKnownNap.collectAsStateWithLifecycle()
@@ -110,6 +119,69 @@ fun SleepApp(viewModel: SleepViewModel) {
 
     var currentTab by remember { mutableIntStateOf(0) }
     var profileSubPage by remember { mutableStateOf(ProfileSubPage.MAIN) }
+    val family = viewModel.family
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val revision by family.revision.collectAsStateWithLifecycle()
+    val readOnly = remember(activeBaby, revision) { activeBaby?.let { family.readOnly(it) } == true }
+    var editing by remember(activeBaby?.id) { mutableStateOf(false) }
+    val pending by viewModel.pendingImport.collectAsStateWithLifecycle()
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            family.foreground()
+            try { kotlinx.coroutines.awaitCancellation() } finally { family.background() }
+        }
+    }
+    LaunchedEffect(lifecycle, activeBaby?.id) {
+        val child = activeBaby ?: return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                if (family.isGuest(child)) family.sync(child)
+                delay(30000)
+            }
+        }
+    }
+    if (pending != null) {
+        val plan = pending!!
+        var overwrite by remember(plan) { mutableStateOf(false) }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { viewModel.pendingImport.value = null },
+            title = { Text(plan.title) },
+            text = {
+                Column {
+                    Text(plan.summary)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Checkbox(overwrite, { overwrite = it })
+                        Text("覆盖相同日期的睡眠记录")
+                    }
+                }
+            },
+            confirmButton = { androidx.compose.material3.TextButton({ viewModel.confirmImport(overwrite) }) { Text("确认导入") } },
+            dismissButton = { androidx.compose.material3.TextButton({ viewModel.pendingImport.value = null }) { Text("取消") } }
+        )
+    }
+    BackHandler(editing || currentTab != 0) {
+        when {
+            editing -> { viewModel.flushNote(); editing = false }
+            currentTab == 4 && profileSubPage != ProfileSubPage.MAIN -> profileSubPage = ProfileSubPage.MAIN
+            else -> currentTab = 0
+        }
+    }
+    fun editDate(date: LocalDate) {
+        if (readOnly) { viewModel.postMessage("家庭成员仅可查看"); return }
+        viewModel.selectDate(date)
+        editing = true
+        currentTab = 0
+    }
+    fun readImport(uri: android.net.Uri, csv: Boolean) {
+        scope.launch {
+            try {
+                val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                }
+                if (text != null) viewModel.previewImport(text, csv)
+            } catch (_: Exception) { viewModel.postMessage("读取失败，请检查所选文件") }
+        }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -140,16 +212,7 @@ fun SleepApp(viewModel: SleepViewModel) {
     val csvImportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) {
-            try {
-                val text = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
-                    it.readText()
-                }
-                if (text != null) viewModel.importCsvContent(text)
-            } catch (e: Exception) {
-                Toast.makeText(context, "读取 CSV 失败：${e.message}", Toast.LENGTH_LONG).show()
-            }
-        }
+        if (uri != null) readImport(uri, true)
     }
 
     val jsonExportLauncher = rememberLauncherForActivityResult(
@@ -173,16 +236,7 @@ fun SleepApp(viewModel: SleepViewModel) {
     val jsonImportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) {
-            try {
-                val text = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
-                    it.readText()
-                }
-                if (text != null) viewModel.restoreFullBackupJson(text)
-            } catch (e: Exception) {
-                Toast.makeText(context, "读取备份失败：${e.message}", Toast.LENGTH_LONG).show()
-            }
-        }
+        if (uri != null) readImport(uri, false)
     }
 
     LaunchedEffect(snackbarMessage) {
@@ -217,7 +271,7 @@ fun SleepApp(viewModel: SleepViewModel) {
                             Column {
                                 Text(
                                     text = when (currentTab) {
-                                        0 -> "小星眠 · ${activeBaby?.name ?: "宝宝"}"
+                                        0 -> if (editing) "编辑睡眠记录" else "今日 · ${activeBaby?.name ?: "宝宝"}"
                                         1 -> "睡眠曲线与基准分析"
                                         2 -> "AI 智能睡眠顾问"
                                         3 -> "历史睡眠档案"
@@ -242,7 +296,9 @@ fun SleepApp(viewModel: SleepViewModel) {
                         if (allBabies.size > 1 && currentTab != 4) {
                             Surface(
                                 onClick = {
-                                    profileSubPage = ProfileSubPage.MAIN
+                                viewModel.flushNote()
+                                editing = false
+                                profileSubPage = ProfileSubPage.BABIES
                                     currentTab = 4
                                 },
                                 shape = RoundedCornerShape(16.dp),
@@ -292,9 +348,9 @@ fun SleepApp(viewModel: SleepViewModel) {
                                         else Color.Transparent
                                     )
                                     .clickable {
-                                        if (index == 4 && currentTab == 4) {
-                                            profileSubPage = ProfileSubPage.MAIN
-                                        }
+                                    if (editing) viewModel.flushNote()
+                                    editing = false
+                                    if (index == 4) profileSubPage = ProfileSubPage.MAIN
                                         currentTab = index
                                     }
                                     .padding(vertical = 6.dp),
@@ -318,7 +374,14 @@ fun SleepApp(viewModel: SleepViewModel) {
         ) { innerPadding ->
             Box(modifier = Modifier.padding(innerPadding)) {
                 when (currentTab) {
-                    0 -> RecordScreen(
+                    0 -> if (!editing) {
+                        activeBaby?.let { child ->
+                            androidx.compose.runtime.key(child.id, readOnly) {
+                                TodayScreen(viewModel, child, allRecords, analysis, ::editDate,
+                                    { currentTab = 1 }, { currentTab = 3 })
+                            }
+                        }
+                    } else RecordScreen(
                         activeBaby = activeBaby,
                         editorState = editorState,
                         lastAutoSaveLabel = lastAutoSaveLabel,
@@ -351,7 +414,7 @@ fun SleepApp(viewModel: SleepViewModel) {
                         onSelectWhiteNoiseType = viewModel::selectWhiteNoiseType,
                         onSelectWhiteNoiseDuration = viewModel::selectWhiteNoiseDuration,
                         onUpdateNote = viewModel::updateNote,
-                        onSave = viewModel::saveCurrentRecord,
+                        onSave = { viewModel.saveCurrentRecord(); editing = false },
                         onQuickUpdateMorningStatus = viewModel::quickUpdateMorningStatus,
                         onOpenReminders = {
                             profileSubPage = ProfileSubPage.REMINDERS
@@ -372,7 +435,7 @@ fun SleepApp(viewModel: SleepViewModel) {
                                     SleepReportShareGenerator.launchShareSheet(
                                         context,
                                         uri,
-                                        activeBaby?.name ?: "宝宝"
+                                        "宝宝"
                                     )
                                 }
                             }
@@ -382,7 +445,7 @@ fun SleepApp(viewModel: SleepViewModel) {
                         activeBaby = activeBaby,
                         aiProfiles = aiProfiles,
                         activeProfile = activeAiProfile,
-                        recordsCount = allRecords.size,
+                        records = allRecords,
                         reports = aiReports,
                         isLoading = aiReportLoading,
                         onSwitchProfile = viewModel::switchAiProfile,
@@ -397,10 +460,7 @@ fun SleepApp(viewModel: SleepViewModel) {
                     3 -> HistoryScreen(
                         babyName = activeBaby?.name ?: "宝宝",
                         records = allRecords,
-                        onEditRecord = { date ->
-                            viewModel.selectDate(date)
-                            currentTab = 0
-                        },
+                        onEditRecord = ::editDate,
                         onQuickUpdateStatus = viewModel::quickUpdateMorningStatus,
                         onDeleteRecord = viewModel::deleteRecord,
                         onExportCsv = {
@@ -413,6 +473,7 @@ fun SleepApp(viewModel: SleepViewModel) {
                         onClearAllData = viewModel::clearAllRecordsForCurrentBaby
                     )
                     4 -> ProfileScreen(
+                        family = family,
                         subPage = profileSubPage,
                         onNavigateSubPage = { profileSubPage = it },
                         babies = allBabies,

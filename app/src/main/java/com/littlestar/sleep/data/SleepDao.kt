@@ -10,6 +10,17 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface SleepDao {
+    @androidx.room.Transaction
+    suspend fun replaceIfUnchanged(babyId: Long, date: String, expected: SleepRecord?, next: SleepRecord?): Boolean {
+        val current = getRecord(babyId, date)
+        if (current != expected) return false
+        if (next != null) {
+            require(next.babyId == babyId && next.date == date)
+            upsertRecord(next)
+        } else if (current != null) deleteRecord(current)
+        return true
+    }
+
 
     @Query("SELECT * FROM baby_profiles ORDER BY id ASC")
     fun observeAllBabies(): Flow<List<BabyProfile>>

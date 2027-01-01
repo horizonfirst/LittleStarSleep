@@ -21,6 +21,13 @@ import com.littlestar.sleep.data.SoothingSession
 import com.littlestar.sleep.data.ThemeMode
 import com.littlestar.sleep.data.WakeUpStatus
 import com.littlestar.sleep.domain.AiSleepClient
+import com.littlestar.sleep.domain.CareLogic
+import com.littlestar.sleep.domain.SleepPlan
+import com.littlestar.sleep.domain.FamilySync
+import com.littlestar.sleep.data.SleepDatabase
+import androidx.room.withTransaction
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.littlestar.sleep.domain.FullBackupCodec
 import com.littlestar.sleep.domain.FullBackupPayload
 import com.littlestar.sleep.domain.OptimalSleepAnalysis
@@ -56,7 +63,13 @@ enum class ChartRange(val days: Int, val label: String) {
     MONTH(30, "近一月")
 }
 
+data class PendingImport(
+    val title: String, val summary: String,
+    val records: List<SleepRecord>, val backup: FullBackupPayload? = null
+)
+
 data class RecordEditorState(
+    val stage: String = "record",
     val selectedDate: LocalDate = TimeUtils.currentSleepTargetDate(),
     val bedtimeMinutes: Int = TimeUtils.nightClockToOffsetMinutes(20, 45),
     val sleepTimeMinutes: Int = TimeUtils.nightClockToOffsetMinutes(21, 5),
@@ -83,6 +96,32 @@ class SleepViewModel(
     private val appContext: Context,
     private val repository: SleepRepository
 ) : ViewModel() {
+
+    val family = FamilySync(appContext, viewModelScope)
+    val pendingImport = MutableStateFlow<PendingImport?>(null)
+    private val database = SleepDatabase.getInstance(appContext)
+    private val editorMutex = Mutex()
+    private var editorVersion = 0
+    private var editorOriginal: SleepRecord? = null
+    private var editorBaby = -1L
+
+    private fun locked() = activeBaby.value?.let { family.readOnly(it) } == true
+    fun saveCare(old: SleepRecord?, next: SleepRecord, finished: () -> Unit) {
+        if (locked() || next.babyId != _activeBabyId.value) return
+        viewModelScope.launch {
+            val changed = database.sleepDao().replaceIfUnchanged(next.babyId, next.date, old,
+                next.copy(updatedAt = System.currentTimeMillis()))
+            if (changed) {
+                SleepWidgetProvider.updateAllWidgetsAsync(appContext)
+                if (_activeBabyId.value == next.babyId) finished()
+            } else postMessage("这条记录刚刚更新，请核对后重试")
+        }
+    }
+
+    override fun onCleared() {
+        family.stop()
+        super.onCleared()
+    }
 
     private val _themeMode = MutableStateFlow(AppPreferences.getThemeMode(appContext))
     val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
@@ -296,6 +335,8 @@ class SleepViewModel(
             }
             repository.deleteBabyAndData(baby)
             withContext(Dispatchers.IO) { AvatarPhotos.remove(appContext, baby.avatarKey) }
+            family.clear(baby)
+            SleepPlan.save(appContext, baby, null)
             val remaining = repository.getAllBabiesOnce()
             val next = remaining.firstOrNull() ?: repository.ensureDefaultBaby()
             _activeBabyId.value = next.id
@@ -329,14 +370,21 @@ class SleepViewModel(
     // ==================== 每日记录编辑 + 自动保存 ====================
 
     fun selectDate(date: LocalDate) {
+        flushNote()
+        val version = ++editorVersion
+        val babyId = _activeBabyId.value
+        editorBaby = -1L
         viewModelScope.launch {
-            val babyId = activeBaby.value?.id ?: _activeBabyId.value
             val dateStr = TimeUtils.formatDate(date)
-            val existing = repository.getRecord(babyId, dateStr)
+            val existing = editorMutex.withLock { repository.getRecord(babyId, dateStr) }
+            if (version != editorVersion || babyId != _activeBabyId.value) return@launch
+            editorOriginal = existing
+            editorBaby = babyId
             _lastAutoSaveLabel.value = null
             if (existing != null) {
                 _editorState.value = RecordEditorState(
                     selectedDate = date,
+                    stage = existing.stage,
                     bedtimeMinutes = existing.bedtimeMinutes,
                     sleepTimeMinutes = existing.sleepTimeMinutes,
                     wakeUpTimeMinutes = existing.wakeUpTimeMinutes,
@@ -372,10 +420,19 @@ class SleepViewModel(
         }
     }
 
+    fun flushNote() {
+        if (noteAutoSaveJob?.isActive == true) {
+            noteAutoSaveJob?.cancel()
+            persistEditorNow()
+        }
+    }
+
     private fun persistEditorNow(toastText: String? = null) {
         val state = _editorState.value
+        val babyId = editorBaby
+        val version = editorVersion
+        if (babyId < 0 || locked()) return
         viewModelScope.launch {
-            val babyId = activeBaby.value?.id ?: _activeBabyId.value
             val record = SleepRecord(
                 babyId = babyId,
                 date = TimeUtils.formatDate(state.selectedDate),
@@ -389,10 +446,20 @@ class SleepViewModel(
                 completedRituals = SleepExtrasCodec.encodeCsvSet(state.completedRituals),
                 note = state.note.trim(),
                 excludeFromAnalysis = state.excludeFromAnalysis,
-                updatedAt = System.currentTimeMillis()
+                updatedAt = System.currentTimeMillis(),
+                stage = if (state.wakeUpTimeMinutes != null || state.stage in listOf("draft","nap")) "record" else state.stage
             )
-            repository.saveRecord(record)
-            _editorState.value = state.copy(isExistingRecord = true)
+            editorMutex.withLock {
+                if (editorBaby != -1L && editorBaby != babyId) return@launch
+                if (!database.sleepDao().replaceIfUnchanged(babyId, record.date, editorOriginal, record)) {
+                    postMessage("记录已在其他设备更改，已刷新，请核对后再编辑")
+                    if (version == editorVersion) selectDate(state.selectedDate)
+                    return@launch
+                }
+                editorOriginal = record
+            }
+            if (version != editorVersion) return@launch
+            if (_editorState.value == state) _editorState.value = state.copy(isExistingRecord = true)
             val now = LocalTime.now()
             _lastAutoSaveLabel.value = "已自动保存 ${TimeUtils.formatClock(now.hour, now.minute)}"
             SleepWidgetProvider.updateAllWidgetsAsync(appContext)
@@ -401,11 +468,13 @@ class SleepViewModel(
     }
 
     fun quickCheckInBedtimeNow() {
+        if (_editorState.value.selectedDate != TimeUtils.currentSleepTargetDate()) return postMessage("历史记录请用时间选择器修改")
         val nowOffset = TimeUtils.currentNightOffsetMinutes()
         val targetDate = TimeUtils.currentSleepTargetDate()
         val current = _editorState.value
         _editorState.value = current.copy(
             selectedDate = targetDate,
+            stage = "soothe",
             bedtimeMinutes = nowOffset,
             sleepTimeMinutes = nowOffset
         )
@@ -424,6 +493,7 @@ class SleepViewModel(
         val nowOffset = TimeUtils.currentNightOffsetMinutes()
         val current = _editorState.value
         _editorState.value = current.copy(
+            stage = "sleep",
             sleepTimeMinutes = nowOffset.coerceAtLeast(current.bedtimeMinutes)
         )
         AppPreferences.clearSoothingSession(appContext)
@@ -519,9 +589,9 @@ class SleepViewModel(
         }
     }
 
-    fun addNightWaking(offsetMinutes: Int, reason: String) {
+    fun addNightWaking(offsetMinutes: Int, reason: String, minutes: Int) {
         val current = _editorState.value
-        val entry = NightWakingEntry(offsetMinutes, reason.ifBlank { "其他" })
+        val entry = NightWakingEntry(offsetMinutes, reason.ifBlank { "其他" }, minutes.coerceIn(0, 1440))
         _editorState.value = current.copy(nightWakings = (current.nightWakings + entry).sortedBy { it.timeOffsetMinutes })
         persistEditorNow()
     }
@@ -563,6 +633,7 @@ class SleepViewModel(
     }
 
     fun quickUpdateMorningStatus(record: SleepRecord, status: WakeUpStatus) {
+        if (locked()) return postMessage("该家庭成员仅可查看")
         viewModelScope.launch {
             repository.saveRecord(record.copy(wakeUpStatusCode = status.code, updatedAt = System.currentTimeMillis()))
             if (TimeUtils.formatDate(_editorState.value.selectedDate) == record.date) {
@@ -574,6 +645,7 @@ class SleepViewModel(
     }
 
     fun deleteRecord(record: SleepRecord) {
+        if (locked()) return postMessage("该家庭成员仅可查看")
         viewModelScope.launch {
             repository.deleteRecord(record)
             if (TimeUtils.formatDate(_editorState.value.selectedDate) == record.date) {
@@ -585,6 +657,7 @@ class SleepViewModel(
     }
 
     fun clearAllRecordsForCurrentBaby() {
+        if (locked()) return postMessage("该家庭成员仅可查看")
         viewModelScope.launch {
             val babyId = activeBaby.value?.id ?: _activeBabyId.value
             repository.clearRecordsForBaby(babyId)
@@ -814,33 +887,22 @@ class SleepViewModel(
         }
     }
 
-    fun generateAiReport(rangeDays: Int) {
-        val baby = activeBaby.value
-        if (baby == null) {
-            _snackbarMessage.value = "宝宝档案加载中，请稍后再试"
-            return
-        }
-        val profile = activeAiProfile.value
-        val recs = allRecords.value
-        val currentAnalysis = analysis.value
-
+    fun generateAiReport(preview: AiSleepClient.Preview) {
+        val baby = activeBaby.value ?: return
+        val profile = preview.profile
+        if (baby.id != preview.babyId || activeAiProfile.value != profile || _aiReportLoading.value) return
+        val rangeDays = preview.days
         viewModelScope.launch {
             _aiReportLoading.value = true
-            val res = AiSleepClient.generateSleepReport(
-                profile = profile,
-                baby = baby,
-                records = recs,
-                analysis = currentAnalysis,
-                rangeDays = rangeDays
-            )
-            _aiReportLoading.value = false
-            if (res.success && profile != null) {
+            val res = try { AiSleepClient.generateSleepReport(preview) }
+                finally { _aiReportLoading.value = false }
+            if (res.success) {
                 repository.saveAiReport(
                     AiReportRecord(
                         babyId = baby.id,
                         rangeDays = rangeDays,
                         modelName = "${profile.name} (${profile.modelName})",
-                        content = res.content
+                        content = "### ${preview.question}\n\n${res.content}"
                     )
                 )
                 // 顺便刷新该模型连通成功状态
@@ -930,17 +992,16 @@ class SleepViewModel(
 
     fun exportWeeklyReportImage(onReady: (ReportExportResult) -> Unit) {
         val baby = activeBaby.value ?: return
-        val recs = allRecords.value
-        val curAnalysis = analysis.value
-        val latestAi = aiReports.value.firstOrNull()?.content?.take(220)
+        val recs = CareLogic.window(allRecords.value.filter { it.babyId == baby.id }, LocalDate.now().minusDays(1), 7)
+        val curAnalysis = SleepAnalyzer.analyze(recs, baby.ageInMonths())
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 SleepReportShareGenerator.generateAndSave(
                     context = appContext,
-                    baby = baby,
+                    baby = baby.copy(name = "宝宝"),
                     records = recs,
                     analysis = curAnalysis,
-                    aiSummarySnippet = latestAi
+                    aiSummarySnippet = null
                 )
             }
             if (result.savedToGallery) {
@@ -953,8 +1014,10 @@ class SleepViewModel(
     // ==================== JSON 完整备份与恢复 ====================
 
     suspend fun buildFullBackupJson(): String = withContext(Dispatchers.IO) {
+        val babies = repository.getAllBabiesOnce()
         val payload = FullBackupPayload(
-            babies = repository.getAllBabiesOnce(),
+            babies = babies,
+            plans = babies.mapNotNull { baby -> SleepPlan.read(appContext, baby)?.let { baby.id to it.encode() } }.toMap(),
             records = repository.getAllRecordsGlobalOnce(),
             aiReports = repository.getAllAiReportsGlobalOnce(),
             ritualSteps = _ritualSteps.value,
@@ -966,13 +1029,61 @@ class SleepViewModel(
         FullBackupCodec.encode(payload)
     }
 
-    fun restoreFullBackupJson(rawJson: String) {
+    fun previewImport(raw: String, csv: Boolean) {
+        val active = activeBaby.value ?: return
+        if (locked()) return postMessage("该家庭成员仅可查看")
         viewModelScope.launch {
             try {
-                val payload = withContext(Dispatchers.IO) { FullBackupCodec.decode(rawJson) }
-                if (payload.babies.isNotEmpty()) repository.insertBabies(payload.babies)
-                if (payload.records.isNotEmpty()) repository.saveRecords(payload.records)
-                if (payload.aiReports.isNotEmpty()) repository.saveAiReports(payload.aiReports)
+                pendingImport.value = withContext(Dispatchers.IO) {
+                    val payload = if (csv) null else FullBackupCodec.decode(raw)
+                    val records = payload?.records ?: parseCsv(raw, active.id)
+                    require(payload?.babies?.isNotEmpty() == true || records.isNotEmpty())
+                    val ids = payload?.babies?.map { it.id } ?: listOf(active.id)
+                    require(ids.isNotEmpty() && ids.all { it > 0 } && ids.distinct().size == ids.size)
+                    require(records.all { it.babyId in ids } && payload?.aiReports.orEmpty().all { it.babyId in ids })
+                    val existing = repository.getAllBabiesOnce().filter { it.id in ids }
+                    require(existing.none { family.isGuest(it) || family.members(it).length() > 0 }) { "请先断开共享后导入" }
+                    val keys = repository.getAllRecordsGlobalOnce().map { it.babyId to it.date }.toSet()
+                    val conflicts = records.count { (it.babyId to it.date) in keys }
+                    val names = payload?.babies?.joinToString { it.name } ?: active.name
+                    val warning = if (payload != null) "\n同时恢复计划、报告、作息提醒与主题设置。同编号档案将替换，已有档案：${existing.joinToString { it.name }}。" else ""
+                    PendingImport(if (csv) "导入睡眠表格" else "导入备份预览",
+                        "宝宝：$names\n共 ${records.size} 条记录，其中 $conflicts 条与本机日期重复。$warning", records, payload)
+                }
+            } catch (e: Exception) {
+                postMessage(e.message?.takeIf { it == "请先断开共享后导入" } ?: "未识别到有效的睡眠记录，请检查文件内容")
+            }
+        }
+    }
+
+    fun confirmImport(overwrite: Boolean) {
+        val plan = pendingImport.value ?: return
+        pendingImport.value = null
+        viewModelScope.launch {
+            try {
+                val payload = plan.backup
+                val count = database.withTransaction {
+                    val current = repository.getAllBabiesOnce()
+                    val targets = plan.records.map { it.babyId }.toSet() + payload?.babies.orEmpty().map { it.id }
+                    require(current.filter { it.id in targets }.none { family.isGuest(it) || family.members(it).length() > 0 })
+                    if (payload != null) repository.insertBabies(payload.babies)
+                    val rows = plan.records.filter { overwrite || repository.getRecord(it.babyId, it.date) == null }
+                    repository.saveRecords(rows)
+                    if (payload != null && payload.aiReports.isNotEmpty()) {
+                        val existing = repository.getAllAiReportsGlobalOnce().map { it.babyId to it.createdAt }.toSet()
+                        repository.saveAiReports(payload.aiReports.filterNot { (it.babyId to it.createdAt) in existing })
+                    }
+                    rows.size
+                }
+                if (payload == null) {
+                    selectDate(_editorState.value.selectedDate)
+                    SleepWidgetProvider.updateAllWidgetsAsync(appContext)
+                    postMessage("已导入 $count 条记录")
+                    return@launch
+                }
+                payload.babies.forEach { baby ->
+                    SleepPlan.decode(payload.plans[baby.id])?.let { SleepPlan.save(appContext, baby, it) }
+                }
                 if (payload.ritualSteps.isNotEmpty()) {
                     _ritualSteps.value = payload.ritualSteps
                     AppPreferences.setRitualSteps(appContext, payload.ritualSteps)
@@ -987,7 +1098,7 @@ class SleepViewModel(
                 AppPreferences.setActiveBabyId(appContext, activeId)
                 selectDate(TimeUtils.currentSleepTargetDate())
                 SleepWidgetProvider.updateAllWidgetsAsync(appContext)
-                _snackbarMessage.value = "完整备份恢复成功：${payload.babies.size} 个宝宝、${payload.records.size} 条睡眠记录、${payload.aiReports.size} 份 AI 报告"
+                _snackbarMessage.value = "完整备份恢复成功：${payload.babies.size} 个宝宝、$count 条睡眠记录、${payload.aiReports.size} 份 AI 报告"
             } catch (e: Exception) {
                 _snackbarMessage.value = "恢复失败：${e.localizedMessage ?: "备份文件格式无效"}"
             }
@@ -997,7 +1108,7 @@ class SleepViewModel(
     // ==================== CSV 备份与兼容恢复 ====================
 
     fun buildCsvContent(): String {
-        val header = "日期,上床时间,入睡时间,入睡耗时(分钟),起床时间,总睡眠(分钟),起床状态,备注,白天小睡,夜醒记录,睡前标签,特殊日"
+        val header = "日期,上床时间,入睡时间,入睡耗时(分钟),起床时间,总睡眠(分钟),起床状态,备注,白天小睡,夜醒记录,睡前标签,特殊日,状态,仪式"
         val rows = allRecords.value.sortedBy { it.date }.map { r ->
             val bed = TimeUtils.formatOffsetMinutes(r.bedtimeMinutes)
             val sleep = TimeUtils.formatOffsetMinutes(r.sleepTimeMinutes)
@@ -1005,27 +1116,21 @@ class SleepViewModel(
             val total = r.total24hSleepMinutes?.toString() ?: r.totalNightSleepMinutes?.toString() ?: ""
             val safeNote = r.note.replace(",", "，").replace("\r", " ").replace("\n", " ")
             val special = if (r.excludeFromAnalysis) "是" else "否"
-            "${r.date},$bed,$sleep,${r.sleepLatencyMinutes},$wake,$total,${r.wakeUpStatus.label},$safeNote,${r.napsSerialized},${r.nightWakingsSerialized},${r.bedtimeTags},$special"
+            "${r.date},$bed,$sleep,${r.sleepLatencyMinutes},$wake,$total,${r.wakeUpStatus.label},$safeNote,${r.napsSerialized},${r.nightWakingsSerialized},${r.bedtimeTags},$special,${r.stage},${r.completedRituals.replace(",", "，")}"
         }
         return (listOf(header) + rows).joinToString("\n")
     }
 
-    fun importCsvContent(rawText: String) {
-        viewModelScope.launch {
-            val babyId = activeBaby.value?.id ?: _activeBabyId.value
+    private fun parseCsv(rawText: String, babyId: Long): List<SleepRecord> {
             val cleaned = rawText.removePrefix("\uFEFF")
             val lines = cleaned.lines().map { it.trim() }.filter { it.isNotEmpty() }
-            if (lines.size <= 1) {
-                _snackbarMessage.value = "CSV 文件中没有可导入的记录"
-                return@launch
-            }
             val dateRegex = Regex("^\\d{4}-\\d{2}-\\d{2}$")
             val importedList = mutableListOf<SleepRecord>()
             for (i in 1 until lines.size) {
                 val cols = lines[i].split(",")
                 if (cols.size < 3) continue
                 val dateStr = cols[0].trim()
-                if (!dateRegex.matches(dateStr)) continue
+                if (!dateRegex.matches(dateStr) || runCatching { LocalDate.parse(dateStr) }.isFailure) continue
                 val bed = TimeUtils.parseClockToNightOffset(cols[1]) ?: continue
                 val sleepRaw = TimeUtils.parseClockToNightOffset(cols[2]) ?: bed
                 val sleep = sleepRaw.coerceAtLeast(bed)
@@ -1051,19 +1156,13 @@ class SleepViewModel(
                         napsSerialized = cols.getOrNull(8)?.trim() ?: "",
                         nightWakingsSerialized = cols.getOrNull(9)?.trim() ?: "",
                         bedtimeTags = cols.getOrNull(10)?.trim() ?: "",
-                        excludeFromAnalysis = excludeFlag
+                        excludeFromAnalysis = excludeFlag,
+                        stage = cols.getOrNull(12)?.takeIf { it in listOf("draft","soothe","nap","sleep","awake","again") } ?: "record",
+                        completedRituals = cols.getOrNull(13).orEmpty()
                     )
                 )
             }
-            if (importedList.isEmpty()) {
-                _snackbarMessage.value = "未识别到有效的睡眠记录行，请检查 CSV 格式"
-            } else {
-                repository.saveRecords(importedList)
-                selectDate(_editorState.value.selectedDate)
-                SleepWidgetProvider.updateAllWidgetsAsync(appContext)
-                _snackbarMessage.value = "成功导入 ${importedList.size} 天睡眠记录"
-            }
-        }
+            return importedList.distinctBy { it.date }
     }
 
     fun postMessage(msg: String) {

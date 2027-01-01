@@ -17,7 +17,8 @@ data class FullBackupPayload(
     val themeMode: ThemeMode,
     val ultraDarkNight: Boolean,
     val bedtimeReminder: BedtimeReminderSettings,
-    val morningReminder: MorningReminderSettings
+    val morningReminder: MorningReminderSettings,
+    val plans: Map<Long, String> = emptyMap()
 )
 
 /**
@@ -27,7 +28,49 @@ data class FullBackupPayload(
  */
 object FullBackupCodec {
 
-    private const val BACKUP_FORMAT_VERSION = 2
+    private const val BACKUP_FORMAT_VERSION = 3
+
+    fun encodeRecord(r: SleepRecord) = JSONObject().apply {
+        put("babyId", r.babyId)
+        put("date", r.date)
+        put("bedtimeMinutes", r.bedtimeMinutes)
+        put("sleepTimeMinutes", r.sleepTimeMinutes)
+        if (r.wakeUpTimeMinutes != null) put("wakeUpTimeMinutes", r.wakeUpTimeMinutes)
+        put("wakeUpStatusCode", r.wakeUpStatusCode)
+        put("napsSerialized", r.napsSerialized)
+        put("nightWakingsSerialized", r.nightWakingsSerialized)
+        put("bedtimeTags", r.bedtimeTags)
+        put("completedRituals", r.completedRituals)
+        put("note", r.note)
+        put("excludeFromAnalysis", r.excludeFromAnalysis)
+        put("updatedAt", r.updatedAt)
+        put("stage", r.stage)
+    }
+
+    fun decodeRecord(r: JSONObject): SleepRecord {
+        val date = java.time.LocalDate.parse(r.getString("date")).toString()
+        val wakeVal = if (r.isNull("wakeUpTimeMinutes")) null else r.getInt("wakeUpTimeMinutes")
+        val stage = r.optString("stage", "record")
+        require(stage in listOf("record", "draft", "nap", "soothe", "sleep", "awake", "again"))
+        require(r.getInt("bedtimeMinutes") in 0..1439 && r.getInt("sleepTimeMinutes") in 0..1439)
+        require(wakeVal == null || wakeVal in 0..2159)
+        return SleepRecord(
+            babyId = r.optLong("babyId", 1L),
+            date = date,
+            bedtimeMinutes = r.optInt("bedtimeMinutes"),
+            sleepTimeMinutes = r.optInt("sleepTimeMinutes"),
+            wakeUpTimeMinutes = wakeVal,
+            wakeUpStatusCode = r.optInt("wakeUpStatusCode", 0),
+            napsSerialized = r.optString("napsSerialized", ""),
+            nightWakingsSerialized = r.optString("nightWakingsSerialized", ""),
+            bedtimeTags = r.optString("bedtimeTags", ""),
+            completedRituals = r.optString("completedRituals", ""),
+            note = r.optString("note", ""),
+            excludeFromAnalysis = r.optBoolean("excludeFromAnalysis", false),
+            updatedAt = r.optLong("updatedAt", System.currentTimeMillis()),
+            stage = stage
+        )
+    }
 
     fun encode(payload: FullBackupPayload): String {
         val root = JSONObject().apply {
@@ -35,7 +78,7 @@ object FullBackupCodec {
             put("backupVersion", BACKUP_FORMAT_VERSION)
             put("exportedAt", System.currentTimeMillis())
             put("apiKeyExcludedForSecurity", true)
-
+            put("plans", JSONObject().apply { payload.plans.forEach { (id, plan) -> put(id.toString(), plan) } })
             put("babies", JSONArray().apply {
                 payload.babies.forEach { b ->
                     put(
@@ -52,25 +95,7 @@ object FullBackupCodec {
             })
 
             put("records", JSONArray().apply {
-                payload.records.forEach { r ->
-                    put(
-                        JSONObject().apply {
-                            put("babyId", r.babyId)
-                            put("date", r.date)
-                            put("bedtimeMinutes", r.bedtimeMinutes)
-                            put("sleepTimeMinutes", r.sleepTimeMinutes)
-                            if (r.wakeUpTimeMinutes != null) put("wakeUpTimeMinutes", r.wakeUpTimeMinutes)
-                            put("wakeUpStatusCode", r.wakeUpStatusCode)
-                            put("napsSerialized", r.napsSerialized)
-                            put("nightWakingsSerialized", r.nightWakingsSerialized)
-                            put("bedtimeTags", r.bedtimeTags)
-                            put("completedRituals", r.completedRituals)
-                            put("note", r.note)
-                            put("excludeFromAnalysis", r.excludeFromAnalysis)
-                            put("updatedAt", r.updatedAt)
-                        }
-                    )
-                }
+                payload.records.forEach { put(encodeRecord(it)) }
             })
 
             put("aiReports", JSONArray().apply {
@@ -139,29 +164,7 @@ object FullBackupCodec {
         val recArr = root.optJSONArray("records")
         if (recArr != null) {
             for (i in 0 until recArr.length()) {
-                val r = recArr.optJSONObject(i) ?: continue
-                val date = r.optString("date")
-                if (date.isBlank()) continue
-                val wakeVal = if (r.has("wakeUpTimeMinutes") && !r.isNull("wakeUpTimeMinutes")) {
-                    r.optInt("wakeUpTimeMinutes")
-                } else null
-                records.add(
-                    SleepRecord(
-                        babyId = r.optLong("babyId", 1L),
-                        date = date,
-                        bedtimeMinutes = r.optInt("bedtimeMinutes"),
-                        sleepTimeMinutes = r.optInt("sleepTimeMinutes"),
-                        wakeUpTimeMinutes = wakeVal,
-                        wakeUpStatusCode = r.optInt("wakeUpStatusCode", 0),
-                        napsSerialized = r.optString("napsSerialized", ""),
-                        nightWakingsSerialized = r.optString("nightWakingsSerialized", ""),
-                        bedtimeTags = r.optString("bedtimeTags", ""),
-                        completedRituals = r.optString("completedRituals", ""),
-                        note = r.optString("note", ""),
-                        excludeFromAnalysis = r.optBoolean("excludeFromAnalysis", false),
-                        updatedAt = r.optLong("updatedAt", System.currentTimeMillis())
-                    )
-                )
+                records.add(decodeRecord(recArr.getJSONObject(i)))
             }
         }
 
@@ -221,7 +224,10 @@ object FullBackupCodec {
             themeMode = themeMode,
             ultraDarkNight = ultraDark,
             bedtimeReminder = bedRem,
-            morningReminder = mornRem
+            morningReminder = mornRem,
+            plans = babies.mapNotNull { baby ->
+                root.optJSONObject("plans")?.optString(baby.id.toString())?.takeIf { it.isNotBlank() }?.let { baby.id to it }
+            }.toMap()
         )
     }
 }

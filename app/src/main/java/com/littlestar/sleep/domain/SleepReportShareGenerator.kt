@@ -272,7 +272,7 @@ object SleepReportShareGenerator {
         recBed: Int?,
         plot: RectF
     ) {
-        val today = LocalDate.now()
+        val today = LocalDate.now().minusDays(1)
         val dates = (0 until 7).map { today.minusDays((6 - it).toLong()) }
         val map = records.associateBy { it.date }
         val slots = dates.map { d -> d to map[TimeUtils.formatDate(d)] }

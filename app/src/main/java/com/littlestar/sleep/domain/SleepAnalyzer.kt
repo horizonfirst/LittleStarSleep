@@ -70,7 +70,7 @@ object SleepAnalyzer {
         val emptyNap = DaytimeNapAnalysis(0, null, null, null, null, null)
 
         val excludedCount = allRecords.count { it.excludeFromAnalysis }
-        val records = allRecords.filter { !it.excludeFromAnalysis }
+        val records = allRecords.filter { !it.excludeFromAnalysis && it.stage == "record" }
 
         if (records.isEmpty()) {
             val emptyHint = if (excludedCount > 0) {

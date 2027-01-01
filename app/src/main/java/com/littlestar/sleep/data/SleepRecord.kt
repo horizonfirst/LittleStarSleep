@@ -22,7 +22,8 @@ data class SleepRecord(
     val completedRituals: String = "",
     val note: String = "",
     val excludeFromAnalysis: Boolean = false, // 特殊日（生病/出游/聚餐），勾选后不拉偏最佳作息推算
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    @androidx.room.ColumnInfo(defaultValue = "'record'") val stage: String = "record"
 ) {
     val wakeUpStatus: WakeUpStatus
         get() = WakeUpStatus.fromCode(wakeUpStatusCode)
@@ -48,8 +49,25 @@ data class SleepRecord(
     val lastNapEndDayMinutes: Int?
         get() = naps.maxOfOrNull { it.endMinutes }
 
+    val awakeMinutes: Int
+        get() {
+            val end = wakeUpTimeMinutes ?: Int.MAX_VALUE
+            var cursor = sleepTimeMinutes
+            var sum = 0
+            nightWakings.sortedBy { it.timeOffsetMinutes }.forEach { w ->
+                val start = maxOf(cursor, w.timeOffsetMinutes)
+                val finish = minOf(end, w.timeOffsetMinutes + w.durationMinutes)
+                if (finish > start) {
+                    sum += finish - start
+                    cursor = finish
+                }
+            }
+            return sum
+        }
+
     val totalNightSleepMinutes: Int?
-        get() = wakeUpTimeMinutes?.let { (it - sleepTimeMinutes).coerceAtLeast(0) }
+        get() = wakeUpTimeMinutes?.takeIf { it > sleepTimeMinutes }
+            ?.let { (it - sleepTimeMinutes - awakeMinutes).coerceAtLeast(0) }
 
     val total24hSleepMinutes: Int?
         get() = totalNightSleepMinutes?.let { it + totalDaytimeNapMinutes }

@@ -113,7 +113,10 @@ import com.littlestar.sleep.widget.MiniSleepWidgetProvider
 import com.littlestar.sleep.widget.SleepWidgetProvider
 
 enum class ProfileSubPage(val topBarTitle: String) {
-    MAIN("我的与家庭管理"),
+    MAIN("我的"),
+    BABIES("宝宝档案"),
+    APPEARANCE("外观与显示"),
+    FAMILY("家庭成员"),
     AI_CONFIG("AI 模型配置"),
     AI_EDITOR("编辑 AI 模型配置"),
     REMINDERS("系统级定时提醒"),
@@ -129,6 +132,7 @@ private enum class ProfileWheelDialog {
 
 @Composable
 fun ProfileScreen(
+    family: com.littlestar.sleep.domain.FamilySync,
     subPage: ProfileSubPage,
     onNavigateSubPage: (ProfileSubPage) -> Unit,
     babies: List<BabyProfile>,
@@ -213,7 +217,9 @@ fun ProfileScreen(
         }
 
         when (subPage) {
-            ProfileSubPage.MAIN -> ProfileMainContent(
+            ProfileSubPage.FAMILY -> activeBaby?.let { FamilyScreen(it, family, onSwitchBaby) }
+            ProfileSubPage.MAIN, ProfileSubPage.APPEARANCE, ProfileSubPage.BABIES -> ProfileMainContent(
+                section = subPage,
                 babies = babies,
                 activeBaby = activeBaby,
                 themeMode = themeMode,
@@ -403,6 +409,7 @@ private fun SubPageBackBar(
 
 @Composable
 private fun ProfileMainContent(
+    section: ProfileSubPage,
     babies: List<BabyProfile>,
     activeBaby: BabyProfile?,
     themeMode: ThemeMode,
@@ -423,7 +430,7 @@ private fun ProfileMainContent(
 ) {
     val glass = LocalGlassColors.current
 
-    // 1. 宝宝档案管理卡片
+    if (section == ProfileSubPage.BABIES) {
     GlassCard {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -433,7 +440,7 @@ private fun ProfileMainContent(
             Column(modifier = Modifier.weight(1f)) {
                 Text("宝宝档案管理", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
                 Spacer(Modifier.height(2.dp))
-                Text("多宝家庭一键切换，数据与提醒完全独立", fontSize = 12.sp, color = glass.textSecondary)
+                Text("多宝家庭一键切换，分别记录睡眠情况", fontSize = 12.sp, color = glass.textSecondary)
             }
             Spacer(Modifier.width(8.dp))
             FilledTonalButton(
@@ -522,7 +529,9 @@ private fun ProfileMainContent(
         }
     }
 
-    // 2. 外观与卧室护眼
+        return
+    }
+    if (section == ProfileSubPage.APPEARANCE) {
     GlassCard {
         Text("外观与卧室护眼", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
         Spacer(Modifier.height(10.dp))
@@ -549,6 +558,22 @@ private fun ProfileMainContent(
             Spacer(Modifier.width(8.dp))
             Switch(checked = ultraDarkNight, onCheckedChange = onToggleUltraDark)
         }
+    }
+        return
+    }
+    GlassCard(onClick = { onNavigateSubPage(ProfileSubPage.BABIES) }) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            activeBaby?.let { BabyAvatarBadge(it.avatarKey, 64.dp) }
+            Column(Modifier.weight(1f)) {
+                Heading(activeBaby?.name ?: "宝宝档案")
+                Hint("${activeBaby?.formatAgeLabel().orEmpty()} · ${babies.size} 个宝宝档案")
+            }
+            Text("›", fontSize = 22.sp)
+        }
+    }
+    GlassCard {
+        Entry("家庭成员", "邀请家人、设置权限与同步", R.drawable.q_new_baby) { onNavigateSubPage(ProfileSubPage.FAMILY) }
+        Entry("外观与显示", if (ultraDarkNight) "极暗护眼" else themeMode.label, R.drawable.q_sun) { onNavigateSubPage(ProfileSubPage.APPEARANCE) }
     }
 
     // 3. 规整二级功能菜单列表
@@ -1640,9 +1665,13 @@ private fun WidgetsSubPage(onMessage: (String) -> Unit) {
     val context = LocalContext.current
     val glass = LocalGlassColors.current
     GlassCard {
-        Text("桌面一键打卡小组件（已修复鸿蒙兼容）", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
-        Spacer(Modifier.height(4.dp))
-        Text("采用透明前景中转 Activity 写入，彻底避免华为鸿蒙拦截后台静默广播。", fontSize = 12.sp, color = glass.textSecondary)
+        var mini by remember { mutableStateOf(false) }
+        ChoicePair("睡眠看板 4×2", "迷你打卡 2×2", mini) { mini = it }
+        Spacer(Modifier.height(12.dp))
+        androidx.compose.foundation.Image(
+            androidx.compose.ui.res.painterResource(if (mini) R.drawable.widget_preview_mini else R.drawable.widget_preview_large),
+            "桌面小组件预览", Modifier.fillMaxWidth().height(146.dp))
+        Hint("在桌面直接记录上床和入睡时间。")
         Spacer(Modifier.height(12.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(

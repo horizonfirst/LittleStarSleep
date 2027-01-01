@@ -113,7 +113,7 @@ fun RecordScreen(
     onToggleOngoingNap: () -> Unit,
     onAddNap: (Int, Int) -> Unit,
     onRemoveNap: (Int) -> Unit,
-    onAddNightWaking: (Int, String) -> Unit,
+    onAddNightWaking: (Int, String, Int) -> Unit,
     onRemoveNightWaking: (Int) -> Unit,
     onToggleTag: (String) -> Unit,
     onToggleRitual: (String) -> Unit,
@@ -138,6 +138,7 @@ fun RecordScreen(
     var showAddWakingDialog by remember { mutableStateOf(false) }
     var tempWakingOffset by remember { mutableIntStateOf(TimeUtils.nightClockToOffsetMinutes(2, 0)) }
     var tempWakingReason by remember { mutableStateOf(SleepExtrasCodec.DEFAULT_WAKING_REASONS.first()) }
+    var wakingMinutes by remember { mutableStateOf("") }
 
     var showRitualExpanded by remember { mutableStateOf(false) }
 
@@ -522,7 +523,7 @@ fun RecordScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("${w.formatClock()} · ${w.reason}", fontSize = 13.sp, color = glass.textPrimary)
+                            Text("${w.formatClock()} · ${w.reason} · ${w.durationMinutes}分", fontSize = 13.sp, color = glass.textPrimary)
                             IconButton(onClick = { onRemoveNightWaking(idx) }, modifier = Modifier.size(24.dp)) {
                                 Icon(Icons.Default.Close, contentDescription = "删除", tint = glass.textSecondary, modifier = Modifier.size(16.dp))
                             }
@@ -800,6 +801,8 @@ fun RecordScreen(
                             )
                         }
                     }
+                    OutlinedTextField(wakingMinutes, { wakingMinutes = it.filter(Char::isDigit).take(3) },
+                        label = { Text("清醒分钟数（可留空）") }, singleLine = true)
                     Text("可能原因：", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     val reasonRows = remember { SleepExtrasCodec.DEFAULT_WAKING_REASONS.chunked(2) }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -821,7 +824,8 @@ fun RecordScreen(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    onAddNightWaking(tempWakingOffset, tempWakingReason)
+                    onAddNightWaking(tempWakingOffset, tempWakingReason, wakingMinutes.toIntOrNull() ?: 0)
+                    wakingMinutes = ""
                     showAddWakingDialog = false
                 }) { Text("添加") }
             },

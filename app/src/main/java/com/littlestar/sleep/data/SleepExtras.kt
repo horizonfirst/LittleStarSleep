@@ -26,7 +26,8 @@ data class NapEntry(
  */
 data class NightWakingEntry(
     val timeOffsetMinutes: Int, // 距入睡当天中午 12:00 的分钟偏移量
-    val reason: String
+    val reason: String,
+    val durationMinutes: Int = 0
 ) {
     fun formatClock(): String = TimeUtils.formatOffsetMinutes(timeOffsetMinutes)
 }
@@ -81,7 +82,7 @@ object SleepExtrasCodec {
     fun encodeNightWakings(wakings: List<NightWakingEntry>): String {
         return wakings.joinToString(";") { w ->
             val safeReason = w.reason.replace("|", "/").replace(";", "，")
-            "${w.formatClock()}|$safeReason"
+            "${w.formatClock()}|$safeReason" + if (w.durationMinutes > 0) "|${w.durationMinutes}" else ""
         }
     }
 
@@ -92,7 +93,7 @@ object SleepExtrasCodec {
             if (parts.isEmpty()) return@mapNotNull null
             val offset = TimeUtils.parseClockToNightOffset(parts[0]) ?: return@mapNotNull null
             val reason = parts.getOrNull(1)?.ifBlank { "其他" } ?: "其他"
-            NightWakingEntry(timeOffsetMinutes = offset, reason = reason)
+            NightWakingEntry(offset, reason, parts.getOrNull(2)?.toIntOrNull()?.coerceIn(0, 1440) ?: 0)
         }
     }
 

@@ -39,11 +39,13 @@ class WidgetActionActivity : Activity() {
                 val nowText = TimeUtils.formatOffsetMinutes(nowOffset)
                 val existing = dao.getRecord(babyId, dateKey)
 
-                val msg = if (actionType == ACTION_BEDTIME) {
+                val msg = if (existing?.wakeUpTimeMinutes != null || existing?.stage in listOf("awake", "sleep", "again")) {
+                    "已有睡眠记录，请在小星眠中查看"
+                } else if (actionType == ACTION_BEDTIME) {
                     val updated = if (existing != null) {
                         existing.copy(
                             bedtimeMinutes = nowOffset,
-                            sleepTimeMinutes = existing.sleepTimeMinutes.coerceAtLeast(nowOffset),
+                            stage = "soothe", sleepTimeMinutes = nowOffset,
                             updatedAt = System.currentTimeMillis()
                         )
                     } else {
@@ -52,6 +54,7 @@ class WidgetActionActivity : Activity() {
                             date = dateKey,
                             bedtimeMinutes = nowOffset,
                             sleepTimeMinutes = nowOffset,
+                            stage = "soothe",
                             wakeUpTimeMinutes = null,
                             wakeUpStatusCode = WakeUpStatus.PENDING.code
                         )
@@ -61,7 +64,9 @@ class WidgetActionActivity : Activity() {
                 } else {
                     val updated = if (existing != null) {
                         existing.copy(
-                            sleepTimeMinutes = nowOffset.coerceAtLeast(existing.bedtimeMinutes),
+                            stage = "sleep",
+                            bedtimeMinutes = if (existing.stage == "draft") nowOffset else existing.bedtimeMinutes,
+                            sleepTimeMinutes = if (existing.stage == "draft") nowOffset else nowOffset.coerceAtLeast(existing.bedtimeMinutes),
                             updatedAt = System.currentTimeMillis()
                         )
                     } else {
@@ -70,6 +75,7 @@ class WidgetActionActivity : Activity() {
                             date = dateKey,
                             bedtimeMinutes = nowOffset,
                             sleepTimeMinutes = nowOffset,
+                            stage = "sleep",
                             wakeUpTimeMinutes = null,
                             wakeUpStatusCode = WakeUpStatus.PENDING.code
                         )

@@ -203,32 +203,25 @@ object AiSleepClient {
         res.copy(latencyMs = elapsed)
     }
 
-    suspend fun generateSleepReport(
-        profile: AiModelProfile?,
-        baby: BabyProfile,
-        records: List<SleepRecord>,
-        analysis: OptimalSleepAnalysis,
-        rangeDays: Int
-    ): AiCallResult = withContext(Dispatchers.IO) {
-        if (profile == null || !profile.isConfigured) {
-            return@withContext AiCallResult(false, "尚未配置可用 AI 模型。请前往「我的 → AI 模型配置」新增并启用模型。")
-        }
-        if (records.isEmpty()) {
-            return@withContext AiCallResult(false, "当前宝宝还没有睡眠记录，先记录几天数据再来生成 AI 分析吧。")
-        }
+    data class Preview(
+        val babyId: Long, val profile: AiModelProfile, val days: Int, val question: String,
+        val system: String, val details: String
+    )
 
-        val recentRecords = records.sortedByDescending { it.date }.take(rangeDays).reversed()
+    fun preview(profile: AiModelProfile, baby: BabyProfile, recentRecords: List<SleepRecord>,
+                rangeDays: Int, question: String): Preview {
+        val analysis = SleepAnalyzer.analyze(recentRecords, baby.ageInMonths())
         val ageText = baby.formatAgeLabel()
         val benchmark = SleepBenchmark.forAgeMonths(baby.ageInMonths())
 
         val defaultSystem = """
-你是一位经验丰富的儿童睡眠顾问与育儿专家。请根据家长记录的宝宝睡眠数据，用温暖、专业、条理清晰的中文输出一份可执行的睡眠分析报告（可使用简洁 Markdown 标题和要点）。
+            请用简明中文帮家长回顾记录，优先回答家长的问题。只描述观察结果和可以尝试的作息调整，数据不足时说明局限。不要诊断疾病或建议用药。
 请包含以下 5 个部分：
 ### 1. 核心亮点与总体评价
 ### 2. 最佳上床与入睡节奏建议
 ### 3. 白天小睡与清醒窗口评估
-### 4. 赖床 / 夜醒 / 周末偏移诱因诊断
-### 5. 未来 5 天具体改善行动清单（3 条简单可落地建议）
+            ### 4. 夜醒与晨起规律
+            ### 5. 未来 7 天可以尝试的三个行动，每行以「行动：」开头，一行一个
 末尾附一句提醒：以上分析仅供参考，如存在持续打鼾、呼吸暂停或严重睡眠异常请咨询儿科医生。
         """.trimIndent()
 
@@ -239,7 +232,7 @@ object AiSleepClient {
         }
 
         val dataSummary = buildString {
-            appendLine("宝宝档案：${baby.name}（${baby.gender}，年龄：$ageText，AASM参考总睡：${benchmark.minTotalMinutes / 60}~${benchmark.maxTotalMinutes / 60}小时/天，建议小睡：${benchmark.recommendedNapText}）")
+            appendLine("宝宝档案：匿名宝宝（${baby.gender}，年龄：$ageText，AASM参考总睡：${benchmark.minTotalMinutes / 60}~${benchmark.maxTotalMinutes / 60}小时/天，建议小睡：${benchmark.recommendedNapText}）")
             appendLine("分析周期：近 $rangeDays 天（共 ${recentRecords.size} 条记录，其中 ${recentRecords.count { it.excludeFromAnalysis }} 天标记为特殊日）")
             analysis.recommendedBedtimeMinutes?.let {
                 appendLine("本地推算最佳上床：${TimeUtils.formatOffsetMinutes(it)}，最佳入睡：${TimeUtils.formatOffsetMinutes(analysis.recommendedSleepTimeMinutes ?: it)}")
@@ -265,12 +258,16 @@ object AiSleepClient {
                 )
             }
         }
+        val details = dataSummary + "\n夜醒格式为时间、原因和已知清醒分钟数（未填时长不扣减）。\n家长的问题：$question"
+        return Preview(baby.id, profile, rangeDays, question, systemPrompt, details)
+    }
 
+    suspend fun generateSleepReport(preview: Preview): AiCallResult = withContext(Dispatchers.IO) {
         val started = System.currentTimeMillis()
         val res = requestCompletion(
-            profile = profile,
-            systemPrompt = systemPrompt,
-            userPrompt = dataSummary,
+            profile = preview.profile,
+            systemPrompt = preview.system,
+            userPrompt = preview.details,
             maxOutputTokens = 4096
         )
         res.copy(latencyMs = (System.currentTimeMillis() - started).coerceAtLeast(1L))

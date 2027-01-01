@@ -27,6 +27,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import com.littlestar.sleep.domain.meanMinutes
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -70,9 +71,9 @@ fun TrendAnalysisScreen(
 ) {
     val glass = LocalGlassColors.current
     val benchmark = SleepBenchmark.forAgeMonths(activeBaby?.ageInMonths())
-    var chartMode by remember { mutableIntStateOf(0) } // 0 = 上床入睡曲线, 1 = 24h总睡眠柱状图
+    var chartMode by remember { mutableIntStateOf(1) } // 0 = 上床入睡曲线, 1 = 24h总睡眠柱状图
 
-    val today = remember { LocalDate.now() }
+    val today = LocalDate.now().minusDays(1)
     val endDate = remember(chartRange, chartPageOffset, today) {
         today.minusDays(chartPageOffset.toLong() * chartRange.days)
     }
@@ -80,6 +81,13 @@ fun TrendAnalysisScreen(
         endDate.minusDays((chartRange.days - 1).toLong())
     }
 
+    var review by remember { androidx.compose.runtime.mutableStateOf("") }
+    if (review.isNotBlank()) {
+        SleepReview(review, if (review == "睡眠周报") today else endDate, chartRange.days,
+            records, activeBaby, { review = "" }, onShareWeeklyReport)
+        return
+    }
+    val entries = com.littlestar.sleep.domain.CareLogic.window(records, endDate, chartRange.days)
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -149,33 +157,30 @@ fun TrendAnalysisScreen(
                 }
             }
 
+            Hint("已记录 ${entries.size} / ${chartRange.days} 晚 · 平均总睡 ${duration(entries.meanMinutes { it.total24hSleepMinutes })}")
             Spacer(Modifier.height(10.dp))
             if (chartMode == 0) {
                 SleepTrendChart(
-                    records = records,
+                records = entries,
                     range = chartRange,
                     endDate = endDate,
                     recommendedBedtimeMinutes = analysis.recommendedBedtimeMinutes
                 )
             } else {
                 TotalSleepBarChart(
-                    records = records,
+                records = entries,
                     range = chartRange,
                     endDate = endDate,
                     benchmark = benchmark
                 )
             }
 
-            Spacer(Modifier.height(12.dp))
-            FilledTonalButton(
-                onClick = onShareWeeklyReport,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Sticker(R.drawable.q_share, 23.dp)
-                Spacer(Modifier.width(6.dp))
-                Text("一键生成「睡眠周报长图」保存并分享", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            }
+        }
+        GlassCard {
+            Entry("24 小时时间轴", "夜睡、小睡与夜醒", R.drawable.q_history) { review = "24 小时时间轴" }
+            Entry("近期作息规律", "比较工作日与周末", R.drawable.q_chart) { review = "近期作息规律" }
+            Entry("睡眠周报", "近 7 晚 · 分享匿名长图", R.drawable.q_share) { review = "睡眠周报" }
+            Entry("就诊记录预览", "核对后分享，不附带备注", R.drawable.q_clipboard) { review = "就诊记录预览" }
         }
 
         // 2. 科学睡眠基准 (AASM)

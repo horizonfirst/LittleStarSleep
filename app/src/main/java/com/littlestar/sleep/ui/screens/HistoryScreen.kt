@@ -81,6 +81,7 @@ fun HistoryScreen(
     var displayMonth by remember { mutableStateOf(YearMonth.now()) }
     var selectedCalDate by remember { mutableStateOf(LocalDate.now()) }
     var showClearDialog by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<SleepRecord?>(null) }
 
     val recordByDate = remember(records) { records.associateBy { it.date } }
 
@@ -170,7 +171,7 @@ fun HistoryScreen(
                         record = selRecord,
                         onEdit = { onEditRecord(selectedCalDate) },
                         onQuickUpdateStatus = { status -> onQuickUpdateStatus(selRecord, status) },
-                        onDelete = { onDeleteRecord(selRecord) }
+                        onDelete = { removing = selRecord }
                     )
                 } else {
                     GlassCard {
@@ -211,7 +212,7 @@ fun HistoryScreen(
                         record = record,
                         onEdit = { onEditRecord(TimeUtils.parseDate(record.date)) },
                         onQuickUpdateStatus = { status -> onQuickUpdateStatus(record, status) },
-                        onDelete = { onDeleteRecord(record) }
+                        onDelete = { removing = record }
                     )
                 }
             }
@@ -220,6 +221,12 @@ fun HistoryScreen(
         item { Spacer(Modifier.height(16.dp)) }
     }
 
+    removing?.let { selected ->
+        Confirm("删除这条记录？", "${selected.date} 的夜睡、小睡和夜醒记录都会删除。", { removing = null }) {
+            onDeleteRecord(selected)
+            removing = null
+        }
+    }
     if (showClearDialog) {
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
@@ -434,7 +441,9 @@ private fun HistoryRecordCard(
             }
         }
 
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Timeline(record)
+        if (record.stage == "draft" || record.stage == "nap") Hint("本晚尚未记录入睡时间")
+        else Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("上床 ${TimeUtils.formatOffsetMinutes(record.bedtimeMinutes)}", fontSize = 14.sp, color = glass.textPrimary)
             Text("入睡 ${TimeUtils.formatOffsetMinutes(record.sleepTimeMinutes)}", fontSize = 14.sp, color = glass.textPrimary)
             Text("耗时 ${record.sleepLatencyMinutes}分", fontSize = 13.sp, color = glass.textSecondary)
@@ -463,7 +472,7 @@ private fun HistoryRecordCard(
         if (record.nightWakings.isNotEmpty()) {
             Spacer(Modifier.height(2.dp))
             Text(
-                text = "夜醒 ${record.nightWakings.size} 次：${record.nightWakings.joinToString("，") { "${it.formatClock()}(${it.reason})" }}",
+                text = "夜醒 ${record.nightWakings.size} 次：${record.nightWakings.joinToString("，") { "${it.formatClock()}(${it.reason} · ${it.durationMinutes}分)" }}",
                 fontSize = 12.sp,
                 color = glass.textSecondary
             )

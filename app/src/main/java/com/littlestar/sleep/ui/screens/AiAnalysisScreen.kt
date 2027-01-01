@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.littlestar.sleep.data.AiModelProfile
+import com.littlestar.sleep.domain.meanMinutes
 import com.littlestar.sleep.data.AiReportRecord
 import com.littlestar.sleep.data.BabyProfile
 import com.littlestar.sleep.ui.components.CartoonIcon
@@ -76,11 +77,11 @@ fun AiAnalysisScreen(
     activeBaby: BabyProfile?,
     aiProfiles: List<AiModelProfile>,
     activeProfile: AiModelProfile?,
-    recordsCount: Int,
+    records: List<com.littlestar.sleep.data.SleepRecord>,
     reports: List<AiReportRecord>,
     isLoading: Boolean,
     onSwitchProfile: (String) -> Unit,
-    onGenerateReport: (Int) -> Unit,
+    onGenerateReport: (com.littlestar.sleep.domain.AiSleepClient.Preview) -> Unit,
     onDeleteReport: (AiReportRecord) -> Unit,
     onGoToAiConfig: () -> Unit,
     onMessage: (String) -> Unit
@@ -89,6 +90,7 @@ fun AiAnalysisScreen(
     val clipboard = LocalClipboardManager.current
     val dateFmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
     var showSwitchDialog by remember { mutableStateOf(false) }
+    var history by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -107,7 +109,7 @@ fun AiAnalysisScreen(
                     CartoonIcon(CartoonIconKind.AI_SPARKLE, size = 30.dp)
                     Spacer(Modifier.width(10.dp))
                     Column {
-                        Text("AI 睡眠深度诊断", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                        Text("睡眠顾问", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
                         Text(
                             text = if (activeProfile != null && activeProfile.isConfigured) {
                                 "已保存 ${aiProfiles.size} 个模型 · 支持随时切换备用"
@@ -203,61 +205,17 @@ fun AiAnalysisScreen(
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = "结合「${activeBaby?.name ?: "宝宝"}」的年龄、夜睡、白天小睡、夜醒、睡前标签与备注，生成 Markdown 结构化育儿分析报告。",
-                fontSize = 12.sp,
-                color = glass.textSecondary,
-                lineHeight = 18.sp
-            )
-
-            Spacer(Modifier.height(12.dp))
-
-            if (activeProfile == null || !activeProfile.isConfigured) {
-                Button(
-                    onClick = onGoToAiConfig,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Text("前往配置 AI 模型（支持多模型一键切换）", fontWeight = FontWeight.Bold)
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Button(
-                        onClick = { onGenerateReport(7) },
-                        enabled = !isLoading && recordsCount > 0,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp)
-                    ) {
-                        if (isLoading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        Text("生成 7 天周报", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                    }
-                    FilledTonalButton(
-                        onClick = { onGenerateReport(30) },
-                        enabled = !isLoading && recordsCount > 0,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp)
-                    ) {
-                        Text("生成 30 天月报", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    }
-                }
-                if (recordsCount == 0) {
-                    Spacer(Modifier.height(6.dp))
-                    Text("当前宝宝暂无睡眠记录，先在「每日记录」保存数据后再生成报告。", fontSize = 12.sp, color = StatusMild)
-                }
-            }
+            Spacer(Modifier.height(8.dp))
+            val recent = com.littlestar.sleep.domain.CareLogic.window(records, java.time.LocalDate.now().minusDays(1), 7)
+            Hint("近 7 晚完整记录 ${recent.size} 晚 · 平均夜睡 ${duration(recent.meanMinutes { it.totalNightSleepMinutes })}")
+        }
+        if (activeBaby != null) AdvisorTools(activeBaby, activeProfile, records, reports.firstOrNull()?.content.orEmpty(),
+            isLoading, onGenerateReport, onGoToAiConfig)
+        if (isLoading) CircularProgressIndicator()
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Heading(if (history) "历史报告" else "最近报告")
+            Spacer(Modifier.weight(1f))
+            TextButton({ history = !history }) { Text(if (history) "收起" else "历史报告 · ${reports.size}") }
         }
 
         if (reports.isEmpty()) {
@@ -270,7 +228,7 @@ fun AiAnalysisScreen(
                 )
             }
         } else {
-            reports.forEach { report ->
+            (if (history) reports else reports.take(1)).forEach { report ->
                 GlassCard {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
